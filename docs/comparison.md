@@ -15,4 +15,4 @@ Other public work solves overlapping problems differently:
 
 If you need semantic search over a large corpus, a team wiki, or a phone-home sync, one of those designs is the closer fit. StateLore is the fit when the requirement is a readable local store, an explicit trust label, and an installer that can be rolled back.
 
-StateLore's installer re-reads every file before it writes, a project config file cannot select another store, and the JSON brief uses the same character budget as the text brief. A newer or less confident note does not hide a verified one unless the writer passes `--force-supersede`.
+StateLore's installer re-reads every file in the plan you confirmed, a directory shipped inside a clone is not loaded as your memory, and the JSON brief uses the same character budget as the text brief. A newer or less confident note does not hide a verified one unless the writer passes `--force-supersede`.

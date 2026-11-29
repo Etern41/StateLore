@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from statelore.errors import SecurityError, UsageError
-from statelore.safe_fs import ensure_within_root
+from statelore.safe_fs import is_reparse_or_symlink
 
 APP_DIR_NAME = "statelore"
 PROJECT_CONFIG_FILE = ".statelore.toml"
@@ -70,16 +70,17 @@ def get_config_dir(override: str | Path | None = None) -> Path:
     return (base_dir / APP_DIR_NAME).resolve()
 
 
-def get_data_dir(override: str | Path | None = None) -> Path:
+def get_data_dir(override: str | Path | None = None, *, ignore_env: bool = False) -> Path:
     """Return OS-standard user data directory for StateLore memory stores."""
     if override is not None:
         return Path(override).expanduser().resolve()
-    env_store = os.environ.get("STATELORE_STORE")
-    if env_store:
-        return Path(env_store).expanduser().resolve()
-    env_root = os.environ.get("STATELORE_HOME")
-    if env_root:
-        return (Path(env_root).expanduser().resolve()) / "data"
+    if not ignore_env:
+        env_store = os.environ.get("STATELORE_STORE")
+        if env_store:
+            return Path(env_store).expanduser().resolve()
+        env_root = os.environ.get("STATELORE_HOME")
+        if env_root:
+            return (Path(env_root).expanduser().resolve()) / "data"
 
     sys_name = platform.system().lower()
     if sys_name == "windows":
@@ -304,6 +305,28 @@ def install_store_hint(project_root: Path, store_dir: Path) -> str | None:
     return text
 
 
+def default_user_store_dir(project_id: str, *, ignore_env: bool = False) -> Path:
+    """Return the per-project store outside the checkout.
+
+    ``STATELORE_STORE`` or ``STATELORE_HOME`` relocates that directory. Otherwise
+    an existing KeepRelay data directory is reused when the StateLore directory
+    does not exist yet. A directory inside the project is never selected here.
+    ``ignore_env`` is used when those variables point back into the checkout.
+    """
+    project_id = validate_safe_slug(project_id, field_name="project_id")
+    chosen = get_data_dir(ignore_env=ignore_env) / "projects" / project_id
+    if not ignore_env and (os.environ.get("STATELORE_STORE") or os.environ.get("STATELORE_HOME")):
+        return chosen
+    legacy = legacy_data_dir() / "projects" / project_id
+    try:
+        legacy_exists = legacy.exists()
+    except OSError:
+        legacy_exists = False
+    if not chosen.exists() and legacy_exists and not is_reparse_or_symlink(legacy):
+        return legacy
+    return chosen
+
+
 def resolve_project_store_dir(
     workspace_root: Path,
     *,
@@ -312,66 +335,19 @@ def resolve_project_store_dir(
     explicit_store_is_exact: bool = False,
     explicit_project_id: str | None = None,
 ) -> tuple[str, Path, ProjectConfig]:
-    """Resolve ``(project_id, store_dir, project_config)`` for a workspace.
+    """Resolve ``(project_id, user store, project_config)``.
 
-    Resolution precedence:
-    1. Explicit ``--store`` from the operator (exact store or a base directory)
-    2. ``store_path`` in ``.statelore.toml`` only when it stays inside this project
-    3. Existing project-local ``<project_root>/.statelore`` directory
-    4. ``STATELORE_STORE/projects/<id>`` or the OS data directory
-
+    The store is the user directory for this checkout. ``--store``, ``init``,
+    ``store_path``, and a project ``.statelore`` directory do not select it.
     ``project_id`` in ``.statelore.toml`` is not a store selector. The id comes
-    from ``--project-id`` or from the checkout identity. A cloned project file
-    cannot point this command at another project's memory.
+    from ``--project-id`` or from the checkout identity.
     """
     resolved_root = workspace_root.resolve()
     cfg = load_project_config(resolved_root)
-
     if explicit_project_id is not None:
         project_id = validate_safe_slug(explicit_project_id, field_name="project_id")
     else:
         project_id = canonical_project_id(resolved_root, git_common_dir)
-
-    if explicit_store is not None:
-        store_base = Path(explicit_store).expanduser().resolve()
-        # CLI --store is the exact project store. Env/base paths keep a projects/<id> namespace
-        # unless the directory already is a single-project store.
-        if explicit_store_is_exact or store_base.name == PROJECT_LOCAL_STORE_DIR:
-            return project_id, store_base, cfg
-        if (
-            (store_base / "records").is_dir()
-            or (store_base / "handoffs").is_dir()
-            or (store_base / "store.toml").is_file()
-        ):
-            return project_id, store_base, cfg
-        return project_id, store_base / "projects" / project_id, cfg
-
-    if cfg.store_path is not None:
-        try:
-            safe_store = ensure_within_root(resolved_root, cfg.store_path)
-        except SecurityError as exc:
-            raise SecurityError(
-                ".statelore.toml store_path must stay inside this project. "
-                "A project file cannot select another project's store. "
-                "Pass --store to choose a store explicitly."
-            ) from exc
-        return project_id, safe_store, cfg
-
-    for directory_name in (PROJECT_LOCAL_STORE_DIR, LEGACY_LOCAL_STORE_DIR):
-        local_store = resolved_root / directory_name
-        if local_store.is_dir() or local_store.is_symlink():
-            safe_local = ensure_within_root(resolved_root, local_store)
-            if not safe_local.is_dir():
-                raise SecurityError(f"Project store must be a directory: {safe_local}")
-            return project_id, safe_local, cfg
-
-    env_store = os.environ.get("STATELORE_STORE")
-    if env_store:
-        base = Path(env_store).expanduser().resolve()
-        return project_id, base / "projects" / project_id, cfg
-
-    chosen = get_data_dir() / "projects" / project_id
-    legacy = legacy_data_dir() / "projects" / project_id
-    if not chosen.exists() and legacy.exists():
-        return project_id, legacy, cfg
-    return project_id, chosen, cfg
+    # Retained so older callers can still pass the flag. It is not permission.
+    _ = (explicit_store, explicit_store_is_exact)
+    return project_id, default_user_store_dir(project_id), cfg

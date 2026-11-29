@@ -4,7 +4,8 @@ All commands accept `--workspace <dir>`, `--store <dir>`, `--project-id <slug>`,
 
 ## Core Continuity Commands
 
-- `statelore init [--local]` — Initialize a project memory store (`--local` stores under `.statelore/` in the workspace; default uses OS-standard user data directory).
+- `statelore init [--local]` — Initialize the user store outside the project. `--local` asks in a terminal before creating `.statelore/` inside the project.
+- `statelore store allow [--path <dir>]` — Connect an existing directory after a terminal confirmation. This does not copy notes, and it does not make them trusted. A path in project config is not a default.
 - `statelore brief [--task <slug>] [--query <text>] [--max-chars 6000] [--max-records 12]` — Assemble a bounded context brief with Git/non-Git freshness, conflict detection, and handoff resolution. `--format json` uses the same character budget as text. A project config file can lower that budget, not raise it.
 - `statelore note --kind <fact|decision|hypothesis|negative_result|error|historical> --title <text> [--confidence verified|observed|tentative] [--topic <slug>] [--body <text>] [--evidence <item>] [--path <relpath>] [--tag <tag>] [--supersedes <id>] [--conflicts-with <id>]` — Save a structured knowledge record.
 - `statelore handoff --task <slug> --summary <text> --next-step <text> [--status open|blocked|completed] [--achieved <item>] [--evidence <item>] [--open-work <item>] [--risk <item>] [--path <relpath>]` — Save a work continuity checkpoint.
@@ -23,7 +24,7 @@ All commands accept `--workspace <dir>`, `--store <dir>`, `--project-id <slug>`,
 ## Setup and Diagnostics
 
 - `statelore detect` — Read-only detection of OS, Git, and supported local agent integrations.
-- `statelore install [--scope project|user] [--targets auto|codex,cursor,claude,antigravity,generic] [--dry-run] [--yes]` — Preview and install managed StateLore skill/adapter blocks with backups and SHA-256 manifest. `--yes` refuses if a selected file changed after that preview.
+- `statelore setup` / `statelore install [...]` — Preview integration files and save that plan under an id. On a terminal you can confirm that plan immediately. Otherwise apply it with `--yes PLAN`. `--yes` without an id applies a plan only when one preview is waiting. A changed file, a different version, or a different install root still refuses the write.
 - `statelore uninstall [--scope project|user] [--yes]` — Remove managed StateLore integration files/blocks while preserving user edits and all memory data.
 - `statelore rollback [--scope project|user] [--yes]` — Restore pre-install backups for undrifted managed files.
 - `statelore doctor` — Check environment, installation manifest integrity, skill validity, and store health.

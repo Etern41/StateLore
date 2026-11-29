@@ -5,9 +5,12 @@
 StateLore does not update itself. There is no auto-update and no network check for a newer version. Install a newer checkout yourself, then run the installer again.
 
 ```bash
-statelore install --scope project
-statelore install --scope project --yes
+pipx upgrade statelore
+statelore setup
+statelore setup --yes PLAN
 ```
+
+If your notes are in the user store, they stay there. A store inside the project is not moved and is not read until you run `statelore store allow` in a terminal. A plan saved by an older version is not applied; preview again.
 
 A file that still matches the packaged bytes is skipped. A file StateLore installed, which you later edited, is left alone unless you pass `--force`. `--force` replaces an owned skill or rule file, and it can restore a drifted instruction block. Text outside the sentinel is still preserved. `--force` does not grant permission to edit MCP configuration or memory.
 

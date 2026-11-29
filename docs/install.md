@@ -6,10 +6,10 @@ The usual install is once per user:
 
 ```bash
 statelore setup
-statelore setup --yes
+statelore setup --yes PLAN
 ```
 
-The first command saves a plan for this StateLore version. `--yes` applies that plan and does not build a new one. If a listed file changed after the preview, or the package was upgraded, nothing from the old plan is written. The plan file lives in the StateLore config directory and should be readable only by you.
+The first command saves a plan for this StateLore version and prints its id. Each preview is a separate file, so a second preview does not replace the first. On a terminal, StateLore can ask you to apply the plan it just printed. `--yes PLAN` applies that id. `--yes` without an id applies a plan only when one preview is waiting. If a listed file changed after the preview, or the package was upgraded, nothing from that plan is written. The plan files live in the StateLore config directory and should be readable only by you.
 
 Project scope remains available when one checkout should carry its own skill:
 
@@ -37,10 +37,10 @@ User scope writes the skill under `~/.agents/skills/statelore` (or `~/.claude/sk
 - Whole-file products (the skill and the Cursor rule) are owned by hash. An edited copy is drift. The same version is not overwritten unless you pass `--force`.
 - Instruction files are edited only inside the sentinel. A same-version edit inside the sentinel is drift and is refused unless you pass `--force`.
 - Each write is copied into `<config>/backups/<stamp>-<scope>/` and recorded in a journal before the destination is replaced. A crash after the journal entry and before the write leaves the original file in place. `statelore rollback` clears that journal. A crash after the write is rolled back from the backup when the file still matches the installed checksum.
-- The manifest is `<config>/installs/user.json` or `project-<hash>.json`. It is not placed inside `.statelore/`, because that directory is the memory store and would change store discovery.
+- The manifest is `<config>/installs/user.json` or `project-<hash>.json`. It is not placed inside a project store.
 - A second install of the same bytes is a no-op (`skip`). It does not duplicate the instruction block.
 - Reinstall does not retarget files you have edited. Uninstall of a drifted file leaves it in place and lists it in the receipt.
-- `--yes` re-reads every file the plan would write. If any of those bytes differ from the preview, apply stops before the first write and leaves the newer edits in place. Preview again before applying.
+- `--yes PLAN` re-reads every file that plan would write. If any of those bytes differ from the preview, apply stops before the first write and leaves the newer edits in place. Another saved plan is left untouched.
 
 Config lives in `~/.config/statelore` on Linux, `~/Library/Application Support/statelore/config` on macOS, and `%APPDATA%\statelore` on Windows. `STATELORE_CONFIG_DIR` or `STATELORE_HOME` overrides it.
 

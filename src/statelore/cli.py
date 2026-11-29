@@ -36,14 +36,18 @@ from statelore.installer import (
 from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.outline import format_outline_text, outline_file
 from statelore.paths import (
+    LEGACY_LOCAL_STORE_DIR,
+    PROJECT_LOCAL_STORE_DIR,
     find_project_marker_root,
     get_config_dir,
     install_store_hint,
     resolve_project_store_dir,
 )
 from statelore.runner import format_run_text, run_bounded_command
+from statelore.safe_fs import is_reparse_or_symlink, safe_unlink
 from statelore.security import wrap_untrusted_memory
 from statelore.store import MemoryStore
+from statelore.trust import path_is_inside, record_store_approval, select_store_dir
 
 
 @dataclass
@@ -54,6 +58,7 @@ class AppContext:
     project_root: Path
     store: MemoryStore
     git: GitState
+    store_notice: str | None = None
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -63,13 +68,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"statelore {__version__}")
     parser.add_argument("--workspace", default=".", help="Project directory. Defaults to the current directory.")
-    parser.add_argument("--store", help="Exact project memory directory.")
+    parser.add_argument("--store", help="Ignored unless this exact directory was already connected.")
     parser.add_argument("--project-id", help="Explicit project id. Must be a short safe slug.")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     sub = parser.add_subparsers(dest="command", required=True)
 
     init_p = sub.add_parser("init", help="Create a project memory store.")
-    init_p.add_argument("--local", action="store_true", help="Store memory in .statelore/ inside the project.")
+    init_p.add_argument(
+        "--local",
+        action="store_true",
+        help="After a terminal confirmation, store memory in .statelore/ inside the project.",
+    )
     init_p.set_defaults(func=cmd_init)
 
     brief_p = sub.add_parser("brief", help="Show a bounded recovery brief.")
@@ -167,15 +176,21 @@ def _build_parser() -> argparse.ArgumentParser:
     detect_p = sub.add_parser("detect", help="Show the OS, Git, and agent integrations that appear to be present.")
     detect_p.set_defaults(func=cmd_detect)
 
+    store_p = sub.add_parser("store", help="Connect a store explicitly. This does not import its notes.")
+    store_sub = store_p.add_subparsers(dest="store_command", required=True)
+    allow_p = store_sub.add_parser("allow", help="Connect one directory after a terminal confirmation.")
+    allow_p.add_argument("--path", help="Directory to connect. Does not default to a path from project config.")
+    allow_p.set_defaults(func=cmd_store_allow)
+
     setup_p = sub.add_parser("setup", help="Install StateLore once for the agents on this machine.")
-    setup_p.add_argument("--yes", action="store_true", help="Apply the preview. Without this flag, nothing is written.")
+    _add_plan_confirmation(setup_p)
     setup_p.add_argument("--dry-run", action="store_true")
     setup_p.set_defaults(func=cmd_setup)
     install_p = sub.add_parser("install", help="Preview or apply agent integration files.")
     install_p.add_argument("--scope", choices=("project", "user"), default="project")
     install_p.add_argument("--targets", default="auto", help="Comma-separated list, or auto.")
     install_p.add_argument("--dry-run", action="store_true")
-    install_p.add_argument("--yes", action="store_true")
+    _add_plan_confirmation(install_p)
     install_p.add_argument("--force", action="store_true")
     install_p.set_defaults(func=cmd_install)
 
@@ -195,31 +210,76 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _context(args: argparse.Namespace, *, local: bool = False) -> AppContext:
+def _add_plan_confirmation(parser: argparse.ArgumentParser) -> None:
+    """Add ``--yes`` that can name one preview."""
+    parser.add_argument(
+        "--yes",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PLAN",
+        help="Apply one saved plan. Omit PLAN only when a single preview is waiting.",
+    )
+
+
+def confirm_owner(prompt: str) -> bool:
+    """Accept yes only from a terminal. A pipe, flag, or project file is not a yes."""
+    if not sys.stdin.isatty():
+        return False
+    try:
+        answer = input(prompt + " ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
+def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState, str, Path, Any]:
+    """Resolve the checkout and its user store without opening memory."""
     workspace = Path(args.workspace).expanduser().resolve()
     if not workspace.exists() or not workspace.is_dir():
         raise UsageError(f"Workspace is not a directory: {workspace}")
     git_state = inspect_git(workspace)
     project_root = git_state.repo_root or find_project_marker_root(workspace) or workspace
-    if args.store and local:
-        raise UsageError("Use either --store or --local, not both.")
-    explicit_store = project_root / ".statelore" if local else args.store
-    project_id, store_dir, _cfg = resolve_project_store_dir(
+    project_id, user_store, cfg = resolve_project_store_dir(
         project_root,
         git_common_dir=git_state.git_common_dir,
-        explicit_store=explicit_store,
-        explicit_store_is_exact=explicit_store is not None,
         explicit_project_id=args.project_id,
     )
+    return workspace, project_root, git_state, project_id, user_store, cfg
+
+
+def _context(args: argparse.Namespace, *, local: bool = False) -> AppContext:
+    workspace, project_root, git_state, project_id, user_store, cfg = _workspace_identity(args)
+    if args.store and local:
+        raise UsageError("Use either --store or --local, not both.")
+    requested: Path | None
+    if local:
+        requested = project_root / PROJECT_LOCAL_STORE_DIR
+    elif args.store:
+        requested = Path(args.store).expanduser()
+        if not requested.is_absolute():
+            requested = project_root / requested
+    else:
+        requested = None
+    store_dir, notice = select_store_dir(
+        project_id,
+        user_store=user_store,
+        requested=requested,
+        project_root=project_root,
+        config_names_store=cfg.store_path is not None,
+    )
+    # The id is the checkout id, never the id written inside a store.
     store = MemoryStore(store_dir, project_id)
-    if args.project_id is None:
-        existing = store.read_existing_project_id()
-        if existing:
-            store = MemoryStore(store_dir, existing)
-    return AppContext(workspace, project_root, store, git_state)
+    args.store_notice = notice
+    return AppContext(workspace, project_root, store, git_state, notice)
 
 
 def _emit(args: argparse.Namespace, text: str, payload: dict[str, Any]) -> None:
+    notice = getattr(args, "store_notice", None)
+    if notice and not getattr(args, "_notice_sent", False):
+        text = notice + "\n\n" + text
+        payload = {"store_notice": notice, **payload}
+        args._notice_sent = True
     if args.format == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
@@ -240,7 +300,76 @@ def _read_body_file(path: str, workspace: Path) -> str:
     return resolved.read_text(encoding="utf-8")
 
 
+def _local_store_choice(project_root: Path, requested: str | None) -> Path:
+    """Pick a real directory. A project config path is never the default."""
+    if requested:
+        path = Path(requested).expanduser()
+        if not path.is_absolute():
+            path = project_root / path
+        return path
+    found: list[Path] = []
+    for name in (PROJECT_LOCAL_STORE_DIR, LEGACY_LOCAL_STORE_DIR):
+        candidate = project_root / name
+        if is_reparse_or_symlink(candidate):
+            continue
+        if candidate.is_dir():
+            found.append(candidate)
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise UsageError(
+            "Name the directory with --path. A path inside project configuration is not used."
+        )
+    raise UsageError("Both .statelore and .keeprelay exist. Pass --path to choose one.")
+
+
+def cmd_store_allow(args: argparse.Namespace) -> int:
+    """Record an owner approval. Do not read, copy, or modify the store."""
+    _workspace, project_root, _git, project_id, _user_store, _cfg = _workspace_identity(args)
+    if path_is_inside(get_config_dir(), project_root):
+        raise UsageError(
+            "Refusing to write an approval inside this project. "
+            "Unset STATELORE_CONFIG_DIR or STATELORE_HOME when it points at the checkout."
+        )
+    target = _local_store_choice(project_root, args.path)
+    if is_reparse_or_symlink(target):
+        raise UsageError("Refusing to connect a symlink. Name the real directory.")
+    resolved = target.expanduser().resolve()
+    if not confirm_owner(
+        f"Connect {resolved} for project {project_id}? "
+        "Notes there remain untrusted and will not be copied. [y/N]"
+    ):
+        raise UsageError(
+            "Nothing was connected. Run this command in your terminal and answer y to connect that directory."
+        )
+    record_store_approval(get_config_dir(), project_id, resolved)
+    _emit(
+        args,
+        f"Connected {resolved} for project {project_id}. Notes in it remain untrusted. Nothing was imported.",
+        {"connected": True, "project_id": project_id, "store": str(resolved)},
+    )
+    return 0
+
+
 def cmd_init(args: argparse.Namespace) -> int:
+    if args.local:
+        _workspace, project_root, _git, project_id, _user_store, _cfg = _workspace_identity(args)
+        target = project_root / PROJECT_LOCAL_STORE_DIR
+        if path_is_inside(get_config_dir(), project_root):
+            raise UsageError(
+                "Refusing to write an approval inside this project. "
+                "Unset STATELORE_CONFIG_DIR or STATELORE_HOME when it points at the checkout."
+            )
+        if is_reparse_or_symlink(target):
+            raise UsageError("Refusing to create a local store through a symlink.")
+        if not confirm_owner(
+            f"Store memory for project {project_id} in {target.resolve()}? "
+            "That directory can be published with the code if it is not gitignored. [y/N]"
+        ):
+            raise UsageError(
+                "Nothing was created. Run statelore init without --local to use the store outside the project."
+            )
+        record_store_approval(get_config_dir(), project_id, target.resolve())
     ctx = _context(args, local=args.local)
     path = ctx.store.init()
     _emit(
@@ -271,10 +400,12 @@ def cmd_brief(args: argparse.Namespace) -> int:
         max_records=args.max_records,
         git_state=ctx.git,
     )
+    result.store_notice = ctx.store_notice
     if args.format == "json":
         print(json.dumps(brief_json_document(result), indent=2, ensure_ascii=False))
     else:
         print(format_brief_text(result))
+    args._notice_sent = True
     return 0
 
 
@@ -462,6 +593,7 @@ def cmd_detect(args: argparse.Namespace) -> int:
 def _plan_payload(plan: Any) -> dict[str, Any]:
     return {
         "operation": plan.operation,
+        "plan_id": plan.plan_id,
         "scope": plan.scope,
         "targets": plan.targets,
         "manifest": str(plan.manifest_path),
@@ -481,13 +613,37 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return cmd_install(args)
 
 
+def _apply_confirmed_plan(args: argparse.Namespace, plan: Any, cfg: Path) -> int:
+    """Apply the plan object that was previewed, then remove only that saved file."""
+    if plan.refused:
+        details = "; ".join(f"{item.path.name}: {item.reason}" for item in plan.refused)
+        raise ConflictError(f"The saved plan was refused. {details}")
+    manifest = apply_plan(plan, config_dir=cfg)
+    if plan.plan_id:
+        saved_path = pending_plan_path(cfg, plan.plan_id)
+        if saved_path.exists() and not is_reparse_or_symlink(saved_path):
+            safe_unlink(cfg, saved_path)
+    _emit(
+        args,
+        format_plan(plan) + f"\nInstalled. Manifest: {plan.manifest_path}",
+        {"applied": True, "plan_id": plan.plan_id, "manifest": manifest},
+    )
+    return 0
+
+
+def _apply_command(args: argparse.Namespace, scope: str, plan_id: str) -> str:
+    if args.command == "setup":
+        return f"statelore setup --yes {plan_id}"
+    return f"statelore install --scope {scope} --yes {plan_id}"
+
+
 def cmd_install(args: argparse.Namespace) -> int:
     ctx = _context(args)
     detected = detect_environment(ctx.project_root)
     scope = args.scope
     workspace = ctx.project_root if scope == "project" else None
     cfg = get_config_dir()
-    if args.dry_run or not args.yes:
+    if args.dry_run or args.yes is None:
         targets = parse_targets(args.targets, detected)
         plan = plan_install(
             scope=scope,
@@ -497,31 +653,37 @@ def cmd_install(args: argparse.Namespace) -> int:
             force=args.force,
         )
         saved = None if args.dry_run else save_pending_plan(plan, cfg)
-        hint = "" if args.dry_run else "\nNo files were changed. Re-run with --yes to apply this saved plan."
-        payload = {**_plan_payload(plan), "applied": False}
-        if saved is not None:
-            payload["saved_plan"] = str(saved)
-        _emit(args, format_plan(plan) + hint, payload)
+        preview = format_plan(plan)
+        if args.dry_run or saved is None:
+            _emit(args, preview, {**_plan_payload(plan), "applied": False})
+            return 0
+        hint = (
+            "No files were changed. "
+            f"Apply this plan with: {_apply_command(args, scope, plan.plan_id)}"
+        )
+        payload = {**_plan_payload(plan), "applied": False, "plan_id": plan.plan_id, "saved_plan": str(saved)}
+        if args.format == "json":
+            _emit(args, preview + "\n" + hint, payload)
+            return 0
+        notice = getattr(args, "store_notice", None)
+        if notice:
+            print(notice)
+            print()
+            args._notice_sent = True
+        print(preview)
+        print()
+        if confirm_owner(f"Apply plan {plan.plan_id} now? [y/N]"):
+            return _apply_confirmed_plan(args, plan, cfg)
+        print(hint)
         return 0
-    saved_plan = load_pending_plan(scope, workspace, cfg)
+    selected = args.yes or None
+    saved_plan = load_pending_plan(scope, workspace, cfg, selected)
     if saved_plan is None:
         raise UsageError("No saved plan. Run the same command without --yes, review it, then re-run with --yes.")
     plan = saved_plan
     if args.targets != "auto" and parse_targets(args.targets, detected) != plan.targets:
         raise UsageError("The saved plan does not match these targets. Run the preview again.")
-    if plan.refused:
-        details = "; ".join(f"{item.path.name}: {item.reason}" for item in plan.refused)
-        raise ConflictError(f"The saved plan was refused. {details}")
-    manifest = apply_plan(plan, config_dir=cfg)
-    saved_path = pending_plan_path(scope, workspace, cfg)
-    if saved_path.exists() and not saved_path.is_symlink():
-        saved_path.unlink()
-    _emit(
-        args,
-        format_plan(plan) + f"\nInstalled. Manifest: {plan.manifest_path}",
-        {"applied": True, "manifest": manifest},
-    )
-    return 0
+    return _apply_confirmed_plan(args, plan, cfg)
 
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
@@ -584,12 +746,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def format_plan(plan: Any) -> str:
     """Render an install or uninstall plan for a human preview."""
-    lines = [
-        f"StateLore {plan.operation} preview",
-        f"  scope: {plan.scope}",
-        f"  targets: {', '.join(plan.targets) if plan.targets else '(none)'}",
-        f"  manifest: {plan.manifest_path}",
-    ]
+    lines = [f"StateLore {plan.operation} preview"]
+    if getattr(plan, "plan_id", ""):
+        lines.append(f"  plan: {plan.plan_id}")
+    lines.extend(
+        [
+            f"  scope: {plan.scope}",
+            f"  targets: {', '.join(plan.targets) if plan.targets else '(none)'}",
+            f"  manifest: {plan.manifest_path}",
+        ]
+    )
     if not plan.changes:
         lines.append("  no file changes")
     for change in plan.changes:

@@ -227,6 +227,10 @@ def test_cli_handoff_between_two_invocations(tmp_path: Path, monkeypatch: pytest
     workspace.mkdir()
     (workspace / "notes.txt").write_text("synthetic project\n", encoding="utf-8")
     store = tmp_path / "memory"
+    from statelore.paths import get_config_dir
+    from statelore.trust import record_store_approval
+
+    record_store_approval(get_config_dir(), "demo-project", store)
     common = ["--workspace", str(workspace), "--store", str(store), "--project-id", "demo-project"]
     assert main([*common, "init"]) == 0
     assert main([
@@ -411,6 +415,72 @@ def test_setup_yes_applies_only_the_saved_user_plan(
     text = (home / ".codex" / "AGENTS.md").read_text(encoding="utf-8")
     assert "statelore:begin" in text
     assert str(home) not in text
+
+
+def test_yes_requires_an_id_when_several_plans_are_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import re
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    (home / ".codex").mkdir()
+    monkeypatch.setenv("STATELORE_HOME", str(home))
+    monkeypatch.delenv("STATELORE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("STATELORE_STORE", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    assert main(["--workspace", str(project), "setup"]) == 0
+    first = capsys.readouterr().out
+    second_call = main(["--workspace", str(project), "setup"])
+    second = capsys.readouterr().out
+    assert second_call == 0
+    ids = re.findall(r"plan: ([0-9a-f]{8})", first + "\n" + second)
+    assert len(ids) == 2 and ids[0] != ids[1]
+    assert main(["--workspace", str(project), "setup", "--yes"]) != 0
+    refused = capsys.readouterr().err
+    assert ids[0] in refused and ids[1] in refused
+    assert main(["--workspace", str(project), "setup", "--yes", ids[0]]) == 0
+    from statelore.paths import get_config_dir
+
+    plans = get_config_dir() / "plans"
+    assert not (plans / f"{ids[0]}.json").exists()
+    assert (plans / f"{ids[1]}.json").is_file()
+    assert (home / ".agents" / "skills" / "statelore" / "SKILL.md").is_file()
+
+
+def test_terminal_confirmation_applies_the_shown_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import statelore.cli as cli
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    (home / ".codex").mkdir()
+    monkeypatch.setenv("STATELORE_HOME", str(home))
+    monkeypatch.delenv("STATELORE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("STATELORE_STORE", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert cli.confirm_owner("Apply plan abc? [y/N]") is True
+    assert main(["--workspace", str(project), "setup"]) == 0
+    assert (home / ".agents" / "skills" / "statelore" / "SKILL.md").is_file()
+
+
+def test_confirmation_does_not_read_a_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+    from statelore.cli import confirm_owner
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+
+    def _forbidden(_prompt: str) -> str:
+        raise AssertionError("a pipe must not be treated as confirmation")
+
+    monkeypatch.setattr("builtins.input", _forbidden)
+    assert confirm_owner("Apply?") is False
 
 
 def test_package_source_has_no_network_client() -> None:

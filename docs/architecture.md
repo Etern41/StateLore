@@ -5,10 +5,10 @@ StateLore is one Python package and a command-line entry point. Markdown files a
 ```text
 project workspace
   optional .statelore.toml
-  optional .statelore/          project-local store, only if you chose it
+  optional .statelore/          not read unless you connected it
 
 OS data directory
-  statelore/projects/<id>/      default store
+  statelore/projects/<id>/      default store, outside the checkout
     store.toml
     records/*.md
     handoffs/*.md
@@ -16,12 +16,14 @@ OS data directory
     cache/index.json            derived; safe to delete
 
 OS config directory
+  statelore/trusted-stores.json paths you confirmed in a terminal
+  statelore/plans/<id>.json     one install preview each
   statelore/installs/*.json     which integration files this product owns
   statelore/backups/            pre-image copies for rollback
   statelore/uninstall-receipts/
 ```
 
-The core modules do not import an agent SDK, an Obsidian library, or an HTTP client. `.statelore.toml` may name a store directory inside the workspace. It cannot point at another project. The default `<id>` comes from the checkout, or from `--project-id`, not from that file.
+The core modules do not import an agent SDK, an Obsidian library, or an HTTP client. The default `<id>` comes from the checkout, or from `--project-id`, not from a project file. A project file cannot connect a store.
 
 | Module | Role |
 | --- | --- |
@@ -36,7 +38,8 @@ The core modules do not import an agent SDK, an Obsidian library, or an HTTP cli
 | `security` | Secret and injection heuristics, untrusted-data wrapper |
 | `outline`, `runner` | Optional compact views. Neither reads a command from memory |
 | `installer`, `skill_assets` | Optional editor integration |
-| `cli` | Argument parsing only. It does not add a second policy |
+| `trust` | Which store directory may be opened. Not a judgment of the notes |
+| `cli` | Arguments, and the rule that a flag is not permission to open a store |
 
 ## Trust order
 

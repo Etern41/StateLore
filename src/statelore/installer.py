@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import re
+import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,7 @@ from statelore.paths import detect_os_kind, get_config_dir, short_hash
 from statelore.safe_fs import (
     atomic_write_text,
     ensure_within_root,
+    is_reparse_or_symlink,
     read_regular_text,
     safe_read_text,
     safe_unlink,
@@ -39,6 +42,7 @@ from statelore.skill_assets import (
 KNOWN_TARGETS = ("generic", "codex", "cursor", "claude", "antigravity")
 MANIFEST_VERSION = 1
 _MAX_INSTRUCTION_BYTES = 1_000_000
+_PLAN_ID_RE = re.compile(r"^[0-9a-f]{8}$")
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,7 @@ class InstallPlan:
     allowed_root: Path
     changes: list[PlannedChange] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    plan_id: str = ""
 
     @property
     def refused(self) -> list[PlannedChange]:
@@ -448,22 +453,38 @@ def _require_plan_snapshot(allowed: Path, change: PlannedChange) -> None:
         )
 
 
-def pending_plan_path(scope: str, workspace: Path | None, config_dir: Path) -> Path:
-    """Return the path of the plan the user last previewed for this scope."""
-    plans = config_dir / "plans"
-    if scope == "user":
-        return plans / "user-setup.json"
-    if workspace is None:
-        raise UsageError("Project plan requires a workspace path.")
-    key = short_hash(str(workspace.resolve()), 16)
-    return plans / f"project-{key}-setup.json"
+def pending_plan_path(config_dir: Path, plan_id: str) -> Path:
+    """Return the file for one preview. The id is not a path."""
+    if not _PLAN_ID_RE.match(plan_id):
+        raise UsageError("Plan id must be the 8-character id printed by the preview.")
+    return config_dir / "plans" / f"{plan_id}.json"
+
+
+def _plan_dir(config_dir: Path) -> Path:
+    return config_dir / "plans"
+
+
+def saved_plan_files(config_dir: Path) -> list[Path]:
+    """List preview files. Symlinks are ignored."""
+    directory = _plan_dir(config_dir)
+    if not directory.exists() or is_reparse_or_symlink(directory):
+        return []
+    files: list[Path] = []
+    for entry in directory.iterdir():
+        if is_reparse_or_symlink(entry) or not entry.is_file():
+            continue
+        if _PLAN_ID_RE.match(entry.stem):
+            files.append(entry)
+    return sorted(files, key=lambda item: item.name)
 
 
 def save_pending_plan(plan: InstallPlan, config_dir: Path) -> Path:
-    """Persist a preview so a later ``--yes`` cannot invent a different plan."""
-    path = pending_plan_path(plan.scope, plan.workspace, config_dir)
+    """Persist this preview under a new id. A later preview does not replace it."""
+    plan.plan_id = secrets.token_hex(4)
+    path = pending_plan_path(config_dir, plan.plan_id)
     payload = {
         "schema_version": MANIFEST_VERSION,
+        "plan_id": plan.plan_id,
         "product_version": __version__,
         "operation": plan.operation,
         "scope": plan.scope,
@@ -489,16 +510,8 @@ def save_pending_plan(plan: InstallPlan, config_dir: Path) -> Path:
     return path
 
 
-def load_pending_plan(scope: str, workspace: Path | None, config_dir: Path) -> InstallPlan | None:
-    """Load the preview saved for this scope, or return None when there is none."""
-    path = pending_plan_path(scope, workspace, config_dir)
-    if not path.exists() or path.is_symlink():
-        return None
-    try:
-        payload = json.loads(safe_read_text(config_dir, path, max_bytes=_MAX_INSTRUCTION_BYTES))
-    except (SecurityError, StoreError, json.JSONDecodeError) as exc:
-        raise UsageError(f"Saved plan is unreadable: {exc}") from exc
-    if not isinstance(payload, dict) or payload.get("operation") != "install":
+def _plan_from_payload(payload: dict[str, Any], *, scope: str, workspace: Path | None) -> InstallPlan:
+    if payload.get("operation") != "install":
         raise UsageError("Saved plan is not an install plan. Run the preview again.")
     if payload.get("product_version") != __version__:
         raise UsageError("Saved plan was made by a different StateLore version. Run the preview again.")
@@ -529,7 +542,10 @@ def load_pending_plan(scope: str, workspace: Path | None, config_dir: Path) -> I
     if allowed.resolve() != expected_root:
         raise UsageError("Saved plan does not match this install root. Run the preview again.")
     manifest_raw = payload.get("manifest_path")
-    manifest = Path(manifest_raw) if isinstance(manifest_raw, str) and manifest_raw else manifest_path_for(scope, workspace, config_dir)
+    manifest = Path(manifest_raw) if isinstance(manifest_raw, str) and manifest_raw else manifest_path_for(scope, workspace, get_config_dir())
+    plan_id = payload.get("plan_id")
+    if not isinstance(plan_id, str) or not _PLAN_ID_RE.match(plan_id):
+        raise UsageError("Saved plan has no id. Run the preview again.")
     plan = InstallPlan(
         "install",
         scope,
@@ -538,9 +554,58 @@ def load_pending_plan(scope: str, workspace: Path | None, config_dir: Path) -> I
         manifest,
         allowed_root=allowed,
         notes=[str(item) for item in payload.get("notes", [])],
+        plan_id=plan_id,
     )
     plan.changes = changes
     return plan
+
+
+def read_plan_file(path: Path, config_dir: Path, *, scope: str, workspace: Path | None) -> InstallPlan:
+    """Load one preview file. The file id and the payload id must match."""
+    if is_reparse_or_symlink(path):
+        raise UsageError("Saved plan is a link. Run the preview again.")
+    try:
+        payload = json.loads(safe_read_text(config_dir, path, max_bytes=_MAX_INSTRUCTION_BYTES))
+    except (SecurityError, StoreError, json.JSONDecodeError) as exc:
+        raise UsageError(f"Saved plan is unreadable: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise UsageError("Saved plan is not an install plan. Run the preview again.")
+    plan = _plan_from_payload(payload, scope=scope, workspace=workspace)
+    if path.stem != plan.plan_id:
+        raise UsageError("Saved plan id does not match its file. Run the preview again.")
+    return plan
+
+
+def load_pending_plan(
+    scope: str,
+    workspace: Path | None,
+    config_dir: Path,
+    plan_id: str | None = None,
+) -> InstallPlan | None:
+    """Load one saved preview.
+
+    With no id, the only waiting plan for this scope is returned. Two or more
+    waiting plans are an error: the caller must pass the id that was printed.
+    """
+    files = saved_plan_files(config_dir)
+    if plan_id is not None:
+        path = pending_plan_path(config_dir, plan_id)
+        if not path.exists():
+            raise UsageError("No saved plan with that id. Run the preview again.")
+        return read_plan_file(path, config_dir, scope=scope, workspace=workspace)
+    matches: list[InstallPlan] = []
+    for path in files:
+        try:
+            plan = read_plan_file(path, config_dir, scope=scope, workspace=workspace)
+        except UsageError:
+            continue
+        matches.append(plan)
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    ids = ", ".join(plan.plan_id for plan in matches)
+    raise UsageError(f"More than one saved plan is waiting. Re-run with --yes and one id: {ids}")
 
 
 def apply_plan(

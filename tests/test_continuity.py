@@ -10,7 +10,6 @@ import pytest
 from statelore.brief import brief_json_document, build_brief, format_brief_text
 from statelore.check import run_check
 from statelore.cli import main
-from statelore.errors import SecurityError
 from statelore.git_info import AncestorCheck, GitState, check_commit_ancestry, inspect_git
 from statelore.graph import analyze_records
 from statelore.model import Confidence, HandoffStatus, RecordKind
@@ -183,11 +182,18 @@ def test_linked_worktrees_share_one_store(tmp_path: Path) -> None:
     assert main_store == other_store
 
 
-def test_nested_directory_recovers_the_root_handoff(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_nested_directory_recovers_the_root_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
     repo = init_repo(tmp_path / "repo")
     nested = repo / "src" / "pkg"
     nested.mkdir(parents=True)
     store = tmp_path / "memory"
+    from statelore.paths import get_config_dir
+    from statelore.trust import record_store_approval
+
+    record_store_approval(get_config_dir(), "demo-project", store)
     common = ["--store", str(store), "--project-id", "demo-project"]
     assert main([*common, "--workspace", str(repo), "init"]) == 0
     assert main([
@@ -254,22 +260,30 @@ def test_archiving_a_superseding_record_does_not_restore_the_old_one(tmp_path: P
     assert newer.id not in active_ids
 
 
-def test_legacy_local_store_is_reused(tmp_path: Path) -> None:
+def test_legacy_local_store_is_not_selected_automatically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
     project = tmp_path / "project"
     local = project / LEGACY_LOCAL_STORE_DIR
     local.mkdir(parents=True)
+    marker = local / "records"
+    marker.mkdir()
+    (marker / "note.md").write_text("legacy-local-secret\n", encoding="utf-8")
     _project_id, store_dir, _cfg = resolve_project_store_dir(project)
-    assert store_dir == local.resolve()
+    assert store_dir != local.resolve()
+    assert project not in store_dir.parents
+    assert (marker / "note.md").read_text(encoding="utf-8") == "legacy-local-secret\n"
 
 
-def test_local_store_discovery(tmp_path: Path) -> None:
+def test_local_store_discovery_stays_outside_the_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
     project = tmp_path / "project"
     project.mkdir()
     local = project / PROJECT_LOCAL_STORE_DIR
     local.mkdir()
     project_id, store_dir, _cfg = resolve_project_store_dir(project)
-    assert store_dir == local.resolve()
+    assert store_dir != local.resolve()
     assert project_id
+    assert not local.joinpath("store.toml").exists()
 
 
 def test_untrusted_project_config_cannot_select_another_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,15 +303,16 @@ def test_untrusted_project_config_cannot_select_another_store(tmp_path: Path, mo
         f"store_path = {json.dumps(str(victim_store))}\n",
         encoding="utf-8",
     )
-    with pytest.raises(SecurityError, match="another project's store"):
-        resolve_project_store_dir(attacker)
+    project_id, store_dir, _cfg = resolve_project_store_dir(attacker)
+    assert store_dir != victim_store
+    assert project_id != "victim-project"
     assert secret.read_text(encoding="utf-8") == "other project\n"
+    assert not any(store_dir.rglob("secret.md"))
 
     (attacker / ".statelore.toml").write_text("project_id = \"victim-project\"\n", encoding="utf-8")
     project_id, store_dir, _cfg = resolve_project_store_dir(attacker)
     assert store_dir != victim_store
     assert project_id != "victim-project"
-    assert not store_dir.exists()
 
     chosen_id, chosen_store, _cfg = resolve_project_store_dir(
         attacker,
@@ -307,15 +322,28 @@ def test_untrusted_project_config_cannot_select_another_store(tmp_path: Path, mo
     )
     assert chosen_id == "victim-project"
     assert chosen_store == victim_store
+    outside = tmp_path / "outside-memory"
+    (outside / "records").mkdir(parents=True)
+    (outside / "records" / "x.md").write_text("outside-secret\n", encoding="utf-8")
+    _ignored_id, ignored_store, _cfg = resolve_project_store_dir(
+        attacker,
+        explicit_store=outside,
+        explicit_store_is_exact=True,
+    )
+    assert ignored_store != outside.resolve()
+    assert (outside / "records" / "x.md").read_text(encoding="utf-8") == "outside-secret\n"
 
 
-def test_project_config_may_keep_a_store_inside_the_project(tmp_path: Path) -> None:
+def test_project_config_store_path_is_not_opened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
     project = tmp_path / "project"
     nested = project / "memory"
     nested.mkdir(parents=True)
+    (nested / "secret.md").write_text("inside-project-secret\n", encoding="utf-8")
     (project / ".statelore.toml").write_text('store_path = "memory"\n', encoding="utf-8")
     _project_id, store_dir, _cfg = resolve_project_store_dir(project)
-    assert store_dir == nested.resolve()
+    assert store_dir != nested.resolve()
+    assert (nested / "secret.md").read_text(encoding="utf-8") == "inside-project-secret\n"
 
 
 def test_json_brief_stays_inside_the_character_budget(repo: Path, tmp_path: Path) -> None:

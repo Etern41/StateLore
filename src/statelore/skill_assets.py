@@ -36,7 +36,7 @@ def render_managed_instructions_block(store_hint: str | None = None) -> str:
     store_line = (
         f"- Configured memory store: `{store_hint}`\n"
         if store_hint
-        else "- Memory store: automatic per-project store via `statelore` (OS-standard data dir or local `.statelore/`).\n"
+        else "- Memory store: the per-project user store outside the checkout. A project directory is not read unless you connected it.\n"
     )
     body = (
         "## StateLore Continuity\n\n"
@@ -56,7 +56,7 @@ def render_cursor_rule_mdc(store_hint: str | None = None) -> str:
     store_line = (
         f"- Configured store path: `{store_hint}`\n"
         if store_hint
-        else "- Store path: automatic per-project store resolved by `statelore`.\n"
+        else "- Store path: the user store resolved by `statelore`. Do not open a project `.statelore/` directory unless it was connected.\n"
     )
     return (
         "---\n"

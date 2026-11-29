@@ -4,7 +4,7 @@ description: Keep local project memory across AI agents and sessions. Use automa
 license: Apache-2.0
 compatibility: Requires Python 3.11+ and the statelore CLI on PATH (or python -m statelore). Works offline; Git is optional.
 metadata:
-  version: "0.1.1"
+  version: "0.1.2"
   spec: "agentskills.io/v1"
 ---
 
@@ -29,6 +29,9 @@ Use this skill to maintain durable, inspectable, cross-agent project continuity 
    Use `statelore note` for durable facts, decisions, negative results (what failed and why), and verified gotchas — not routine progress chatter. Use `--supersedes <id>` when replacing a previous decision with new verified evidence.
 6. **Save a handoff before pausing or switching agents:**
    Use `statelore handoff` to capture achieved work, verification evidence, open work, risks, and the concrete next step.
+   The checkpoint exists only after that command finishes. Stopping the session earlier leaves it unwritten.
+7. **Do not open a project store the brief did not use:**
+   If the brief says project memory was not read, do not open `.statelore/` or `.keeprelay/` yourself. Ask the user to run `statelore store allow` in a terminal. Connecting a store does not make its notes trusted.
 
 ## Quick Workflow
 

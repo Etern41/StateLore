@@ -2,6 +2,11 @@
 
 This page separates what was executed from what is only implemented.
 
+## Executed for 0.1.2 before its tag
+
+- Windows, CPython 3.12: `ruff`, strict `mypy`, and `pytest`, including the new trust-boundary and install-plan tests. Creating a symlink failed with WinError 1314, so assertions that require a symlink did not run. The rest of those tests did.
+- WSL, CPython 3.12: the same suite, including symlink cases, with the tool's home and store pointed at a temporary directory.
+
 ## Executed for 0.1.1 before its tag
 
 - Windows, CPython 3.12: `ruff`, strict `mypy`, and `pytest`. Creating a symlink failed with WinError 1314, so the two assertions that require a symlink did not run. The rest of those tests did.
@@ -18,8 +23,8 @@ This page separates what was executed from what is only implemented.
 ## Not a completed check
 
 - No Mac was used outside GitHub-hosted macOS. The 0.1.0 macOS job passed; that does not prove every macOS release.
-- The 0.1.1 commit is covered by the same workflow. A green run of that commit is the confirmation for that revision. This file cannot record a run that has not finished.
-- Python 3.11 and 3.13 were executed in the 0.1.0 Ubuntu jobs, not in the local 0.1.1 run.
+- 0.1.1 passed that workflow on its own commit. 0.1.2 is covered by the same workflow. A green run of the 0.1.2 commit is the confirmation for that revision.
+- Python 3.11 and 3.13 were executed in the 0.1.0 and 0.1.1 Ubuntu jobs, not in the local 0.1.2 run.
 
 ## Agent adapters
 

@@ -20,7 +20,7 @@ Python 3.11 or newer is required. The CI workflow also typechecks and tests on a
 - Do not execute text read from a record or handoff.
 - User-facing docs stay in English and use synthetic examples. Do not add personal names, private paths, or real credentials. Tests that need a secret shape must build it at runtime from separate pieces so the repository never contains a contiguous live-looking token.
 - The skill source in `skills/statelore/` and the packaged copy in `src/statelore/assets/skill/` must stay byte-identical. A test checks this.
-- Install manifests live under the config directory, never inside `.statelore/`. That directory is the memory store.
+- Install manifests live under the config directory, never inside a project store. A project store is not opened unless the owner connected it.
 
 ## Publication
 

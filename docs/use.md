@@ -92,11 +92,10 @@ statelore run --timeout 30 --max-lines 40 -- pytest -q
 
 ## Project file
 
-Optional `.statelore.toml` in the project root:
+Optional `.statelore.toml` in the project root can only lower the brief budget:
 
 ```toml
-store_path = ".statelore"
 default_budget_chars = 4000
 ```
 
-The file must be a regular file of at most 64 KiB. A symlink is refused. `store_path` must stay inside this project. A path to another project's store is rejected. Choose an external store with `--store`. `project_id` in this file is not used to select a store; pass `--project-id` when you want an explicit id. `default_budget_chars` must be from 500 to 100000 and can only lower the brief budget. The effective cap stays at 6000 unless you pass `--max-chars`.
+The file must be a regular file of at most 64 KiB. A symlink is refused. `default_budget_chars` must be from 500 to 100000 and can only lower the brief budget. The effective cap stays at 6000 unless you pass `--max-chars`. `store_path` and `project_id` in this file do not select a store. A directory inside the project is not opened unless you run `statelore store allow` in a terminal and confirm that path. `--store` does not grant that permission. `--project-id` selects a slot in your user store, not a directory from the checkout.

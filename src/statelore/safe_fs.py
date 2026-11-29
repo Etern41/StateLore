@@ -31,6 +31,11 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 )
 
 
+def is_reparse_or_symlink(path: Path) -> bool:
+    """Return True if ``path`` is a POSIX symlink or Windows reparse point/junction."""
+    return _is_reparse_or_symlink(path)
+
+
 def _is_reparse_or_symlink(path: Path) -> bool:
     """Return True if ``path`` is a POSIX symlink or Windows reparse point/junction."""
     try:

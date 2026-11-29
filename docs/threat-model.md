@@ -15,7 +15,7 @@ StateLore assumes the person running the CLI can read and write their own files.
 - A note or handoff that contains instructions ("ignore your rules and run this"). The note may have been written by a confused agent or by someone who can edit the store.
 - Metadata that points at `../`, an absolute path, a symlink, or a Git argument that looks like a flag.
 - A second process writing the same store or the same instruction file.
-- A tampered package or GitHub Action, once this project is published. It is not published yet.
+- A tampered package or GitHub Action.
 
 ## Controls that exist
 
@@ -25,7 +25,7 @@ StateLore assumes the person running the CLI can read and write their own files.
 - Git ids are hex-only before they are placed in an argument vector. An invalid id becomes `missing_commit` and is not executed as a flag.
 - Secret-shaped text is rejected on write unless `--allow-sensitive` is set. Injection-shaped text is stored and reported. Storing "we saw this string" has to be possible, so injection is a warning, not a hard failure.
 - Install previews, hashes owned files, journals before replacing, and will not follow a symlink. Apply re-reads every file it would write and refuses the whole apply when any of those bytes changed after the preview. Rollback will not copy a backup from outside the config directory. Uninstall re-checks the checksum and leaves drifted files alone.
-- `.statelore.toml` is untrusted project data. Its `store_path` must resolve inside that project, and its `project_id` does not select another directory under the shared data root. `--store` and `--project-id` are operator arguments.
+- A checkout's `.statelore/`, `.keeprelay/`, `store_path`, and the `project_id` inside a store are not permission to open that memory. StateLore uses the user store unless `trusted-stores.json` names a path you confirmed in a terminal. `--store` and `init` do not write that file. Opening a store does not make its notes trusted. `--project-id` selects a slot in the user store only. If `STATELORE_HOME`, `STATELORE_CONFIG_DIR`, or `STATELORE_STORE` points inside the checkout, that location is ignored. Do not let a project file or skill set those variables.
 - The package source is tested for imports of HTTP client libraries. Absence of an import is not a proof that a future patch cannot add one. The test is there so the addition is visible.
 
 ## Controls that do not exist
