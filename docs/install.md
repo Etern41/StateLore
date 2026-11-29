@@ -36,7 +36,7 @@ User scope also merges lifecycle hooks into the documented files:
 - Codex: `~/.codex/hooks.json`
 - Cursor: `~/.cursor/hooks.json`
 - Claude Code: `~/.claude/settings.json`
-- Antigravity: `~/.gemini/config/hooks.json`
+Antigravity receives the skill only. Its hook contract was not confirmed, so no hook file is written.
 
 Other hooks and settings in those files stay. Invalid JSON is left unchanged. Project scope does not write these files. The application may ask you to trust the hook command once. StateLore does not accept that prompt. A hook file is not proof the application loaded it. The hook command is `python -I -m statelore`, so a project directory named `statelore` is not imported in front of the installed package.
 

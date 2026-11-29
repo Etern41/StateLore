@@ -292,7 +292,7 @@ def test_hook_process_returns_bounded_context(tmp_path: Path, monkeypatch: pytes
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env.pop("STATELORE_STORE", None)
     completed = subprocess.run(
-        [sys.executable, "-m", "statelore", "hook", "--app", "cursor", "--event", "recover"],
+        [sys.executable, "-m", "statelore", "hook", "--app", "cursor", "--event", "recover", "--integration-id", "statelore-lifecycle"],
         input=_payload(project, "process-session", hook_event_name="sessionStart"),
         text=True,
         capture_output=True,
@@ -325,6 +325,42 @@ def test_one_session_save_does_not_clear_another(
     capsys.readouterr()
     assert main(["--workspace", str(project), "brief"]) == 0
     assert "without a saved note or handoff" in capsys.readouterr().out
+
+
+def test_new_work_clears_an_earlier_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    prompt = "Implement the storage note and record what remains."
+    handle_hook("cursor", "mark", _payload(project, "session-save", hook_event_name="beforeSubmitPrompt", prompt=prompt))
+    handle_hook("cursor", "stop", _payload(project, "session-save", hook_event_name="stop", status="completed"))
+    monkeypatch.setenv("STATELORE_SESSION", "session-save")
+    assert main([
+        "--workspace", str(project), "note", "--kind", "fact", "--title", "partial note",
+        "--body", "saved once",
+    ]) == 0
+    handle_hook(
+        "cursor", "mark",
+        _payload(project, "session-save", hook_event_name="beforeSubmitPrompt", prompt="continue"),
+    )
+    handle_hook("cursor", "end", _payload(project, "session-save", hook_event_name="sessionEnd"))
+    capsys.readouterr()
+    assert main(["--workspace", str(project), "brief"]) == 0
+    assert "without a saved note or handoff" in capsys.readouterr().out
+
+
+def test_antigravity_does_not_receive_hooks(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    plan = plan_install(
+        scope="user", workspace=workspace, targets=["antigravity"], config_dir=tmp_path / "config", home=home
+    )
+    assert all(change.kind != "hook_config" for change in plan.changes)
+    assert any("skill only" in note for note in plan.notes)
 
 
 def test_changed_handoff_metadata_is_kept(tmp_path: Path) -> None:

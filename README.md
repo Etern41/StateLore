@@ -155,18 +155,20 @@ A file you edited after install is left in place unless you pass `--force`. `sta
 
 | Integration | What 0.2.0 installs | What was verified here |
 | --- | --- | --- |
-| Codex | User skill, `AGENTS.md`, `~/.codex/hooks.json` for session start, prompt, stop, and session end | Handler and install tests. Codex CLI 0.169.0 is present; an isolated `CODEX_HOME` was not logged in, so no live model session was run. |
+| Codex | User skill, `AGENTS.md`, `~/.codex/hooks.json` for session start, prompt, stop, and session end | Codex CLI 0.169.0 on Windows, isolated profile. A new session ran `statelore brief` without being asked to, followed the stored decision, and a later turn wrote a handoff. A second session recovered that handoff. The first stop correctly wrote nothing when there was nothing new. |
 | Cursor | User skill and `~/.cursor/hooks.json` for session start, prompt marking, stop, and session end | Handler tests, including a spawned `python -m statelore hook` process. Cursor 3.32.10 is installed. A live agent chat was not started, because that would use the owner's profile. |
 | Claude Code | User skill or a short pointer, and `~/.claude/settings.json` hooks for session start, prompt, and session end. Stop does not force another turn. | Handler and install tests. The `claude` command was not on `PATH`. |
-| Antigravity | User skill and `~/.gemini/config/hooks.json` for session start and stop | Handler and install tests against the documented file. No Antigravity process was run. |
+| Antigravity | User skill only. Hooks are not installed. | The hook contract was not confirmed, so automatic lifecycle is not claimed. |
 | Any other agent | The skill and the CLI | Manual `statelore brief`, `note`, and `handoff`. |
 
-A hook file is not proof the application loaded it. Until a live session shows recovery and a checkpoint, treat that row as implemented, not as proven hands-free operation. The skill remains the fallback.
+Codex CLI is the live-qualified path. The other rows are installed and covered by handler tests. A hook file is not proof those applications loaded it. The skill remains the fallback.
+
+The Codex run used an isolated profile and a disposable project. The prompts did not mention StateLore. The first session ran `statelore brief`, wrote `NOTES.md` from the stored decision, and the stop hook then correctly saved nothing. A later turn in that thread wrote handoff `notes-readme`. A new session ran `statelore brief` again and answered with that decision and the next step: mention `NOTES.md` in `README.md`. Codex 0.169.0 reported, across those three turns, 484,608 input tokens of which 422,528 were cached, and 1,317 output tokens. Cached tokens are not added on top of the input count. One earlier attempt was discarded because the default sandbox blocked the shell; the recorded run used full access only inside the disposable project. Non-interactive `exec` has no hook-review screen, so that run passed the documented one-shot trust bypass. A normal terminal install still asks you to trust the hook once.
 
 ## What was actually checked
 
-- This revision, before its tag: the repository test suite, ruff, and strict mypy on Windows, CPython 3.12. The context benchmark above was run on the same machine with tiktoken `o200k_base`. No model API was called.
-- The hook handler was executed in-process and as a subprocess. Those runs are not a Codex, Cursor, Claude Code, or Antigravity session.
+- This revision, before its tag: the repository test suite, ruff, and strict mypy on Windows, CPython 3.12. The context benchmark above was run on the same machine with tiktoken `o200k_base`. That benchmark did not call a model.
+- Codex CLI 0.169.0, isolated profile, three turns described above. Cursor, Claude Code, and Antigravity were not given a live session.
 - Releases 0.1.0 through 0.1.4 passed the GitHub Actions matrix for their own commits. A green run of this commit is the confirmation for 0.2.0. Do not tag until that run is green and the owner asks for the release.
 
 ## Privacy and limits

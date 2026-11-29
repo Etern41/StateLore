@@ -235,8 +235,7 @@ def _recover(app: str, payload: dict[str, Any]) -> str:
         if recompacted:
             entry["brief"] = False
         if _starts_work(prompt):
-            entry["substantial"] = True
-            entry["needs_checkpoint"] = True
+            _note_new_work(entry)
         if entry.get("brief"):
             return None
         if prompt is not None and not _starts_work(prompt):
@@ -263,8 +262,7 @@ def _stop(app: str, payload: dict[str, Any]) -> str:
     def edit(state: dict[str, Any]) -> bool:
         entry = _session(state, payload, project_root)
         if _starts_work(prompt):
-            entry["substantial"] = True
-            entry["needs_checkpoint"] = True
+            _note_new_work(entry)
         if not normal:
             _mark_incomplete(state, entry, project_root)
             return False
@@ -303,8 +301,7 @@ def _remember_prompt(payload: dict[str, Any]) -> None:
 
     def edit(state: dict[str, Any]) -> None:
         entry = _session(state, payload, project_root)
-        entry["substantial"] = True
-        entry["needs_checkpoint"] = True
+        _note_new_work(entry)
 
     _update_state(edit)
 
@@ -442,6 +439,13 @@ def _session_id(payload: dict[str, Any]) -> str:
         return named
     # An unnamed event must not join another unnamed session.
     return "anon-" + uuid.uuid4().hex[:16]
+
+
+def _note_new_work(entry: dict[str, Any]) -> None:
+    """New work is not covered by an earlier save in this session."""
+    entry["substantial"] = True
+    entry["needs_checkpoint"] = True
+    entry["saved"] = False
 
 
 def _starts_work(prompt: str | None) -> bool:
@@ -658,7 +662,7 @@ def disable_lifecycle(home: Path) -> list[str]:
             continue
         if updated == current:
             continue
-        path.write_text(updated, encoding="utf-8")
+        atomic_write_text(root, path, updated)
         changed.append(str(path))
     return changed
 
@@ -702,7 +706,7 @@ def _merge_grouped(data: dict[str, Any], app: str) -> None:
             "SessionStart": ("recover", 20, 800),
             "UserPromptSubmit": ("recover", 15, 800),
             "Stop": ("stop", 15, None),
-            "SessionEnd": ("end", 10, None),
+            "SessionEnd": ("end", 3, None),
         }
     for name, (event, timeout, limit) in specs.items():
         current = hooks.get(name)

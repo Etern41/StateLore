@@ -234,6 +234,7 @@ def _build_parser() -> argparse.ArgumentParser:
     hook_p = sub.add_parser("hook", help="Lifecycle adapter. Agents install this; it is not a memory command.")
     hook_p.add_argument("--app", required=True, choices=("codex", "cursor", "claude", "antigravity"))
     hook_p.add_argument("--event", required=True, choices=("recover", "stop", "end", "mark"))
+    hook_p.add_argument("--integration-id", default="", help="Identifies StateLore's own hook command. It does not grant access.")
     hook_p.set_defaults(func=cmd_hook)
     return parser
 

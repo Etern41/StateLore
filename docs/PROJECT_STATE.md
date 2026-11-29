@@ -15,7 +15,7 @@ Status date: 29 November 2026. Version 0.2.0. The source is https://github.com/E
 
 ## What this release does not claim
 
-- No live Codex, Cursor, Claude Code, or Antigravity session was used as evidence. Codex CLI 0.169.0 is installed, and an isolated `CODEX_HOME` reports that it is not logged in. Cursor 3.32.10 is installed, but its agent command was not started because that would use the owner's profile. Credentials were not copied. The Claude command was not on PATH. The owner's profiles were not modified.
+- Codex CLI 0.169.0 was qualified in an isolated profile: brief on a new session, a handoff on a later turn, and recovery of that handoff in a second session. Cursor, Claude Code, and Antigravity had no live session. Antigravity hooks are not installed. The owner's Codex profile was not modified.
 - Tokenizer counts in `docs/benchmarks/context-size.md` are not a model bill.
 - `verified` is the writer's claim, not a signature.
 - A killed process does not preserve reasoning that was never written.

@@ -420,7 +420,7 @@ def plan_install(
         )
 
     if scope == "user":
-        for app in ("codex", "cursor", "claude", "antigravity"):
+        for app in ("codex", "cursor", "claude"):
             if app not in targets:
                 continue
             path = hook_config_path(home_dir, app)
@@ -433,8 +433,7 @@ def plan_install(
         )
     if "antigravity" in targets and scope == "user":
         plan.notes.append(
-            "Antigravity hooks are written to ~/.gemini/config/hooks.json, the documented global file. "
-            "The skill itself is installed to ~/.agents/skills/statelore."
+            "Antigravity gets the skill only. Its hook contract was not confirmed, so no hooks are installed."
         )
     plan.notes.append("Install does not change MCP servers, model settings, permissions, or memory records.")
     return plan
