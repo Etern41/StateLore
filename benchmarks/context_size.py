@@ -117,7 +117,104 @@ def _fill_store(store: MemoryStore, record_count: int, root: Path) -> None:
     )
 
 
-def render_report(rows: list[dict[str, object]]) -> str:
+def extra_checks(root: Path) -> dict[str, object]:
+    """Retrieval and hook checks that the token table does not show."""
+    import json
+    import os
+
+    from statelore.lifecycle import handle_hook
+
+    os.environ["STATELORE_HOME"] = str(root / "home")
+    os.environ.pop("STATELORE_STORE", None)
+    os.environ.pop("STATELORE_CONFIG_DIR", None)
+    store = MemoryStore(root / "extra", "demo-project")
+    store.init()
+    older = store.add_record(
+        kind=RecordKind.DECISION,
+        title="Older storage decision",
+        body=DECISION,
+        confidence=Confidence.OBSERVED,
+        topic="storage",
+        record_id="rec-older-decision",
+    )
+    store.add_record(
+        kind=RecordKind.NEGATIVE_RESULT,
+        title=NEGATIVE,
+        body="A server added operational cost and no query the task needed.",
+        confidence=Confidence.OBSERVED,
+        topic="storage",
+    )
+    replaced = store.add_record(
+        kind=RecordKind.DECISION,
+        title="Superseded layout",
+        body="This layout was replaced.",
+        confidence=Confidence.OBSERVED,
+        topic="layout",
+    )
+    store.add_record(
+        kind=RecordKind.DECISION,
+        title="Current layout",
+        body="Use the user store.",
+        confidence=Confidence.OBSERVED,
+        topic="layout",
+        supersedes=[replaced.id],
+    )
+    for index in range(200):
+        store.add_record(
+            kind=RecordKind.FACT,
+            title=f"Distractor {index}",
+            body=FILLER,
+            confidence=Confidence.OBSERVED,
+            topic=f"misc{index}",
+        )
+    before = len(list(store.records_dir.glob("*.md")))
+    store.add_record(
+        kind=RecordKind.DECISION,
+        title="Older storage decision",
+        body=DECISION,
+        confidence=Confidence.OBSERVED,
+        topic="storage",
+    )
+    duplicate_added = len(list(store.records_dir.glob("*.md"))) - before
+    quiet = GitState(available=True, is_repo=False)
+    started = time.perf_counter()
+    with patch("statelore.brief.compute_checkout_id", return_value="chk-demo000000"):
+        text = format_brief_text(build_brief(store, root, max_records=12, git_state=quiet))
+    no_query_seconds = round(time.perf_counter() - started, 4)
+    found = store.search_records(query=older.id, limit=3)
+    project = root / "workspace"
+    project.mkdir(exist_ok=True)
+    payload = json.dumps(
+        {
+            "session_id": "bench-session",
+            "conversation_id": "bench-session",
+            "cwd": str(project),
+            "hook_event_name": "sessionStart",
+        }
+    )
+    # The probe store is not the checkout's user store, so the hook checks the
+    # empty project path and must stay quiet. The timed call is the handler itself.
+    started = time.perf_counter()
+    first = handle_hook("cursor", "recover", payload)
+    second = handle_hook("cursor", "recover", payload)
+    hook_seconds = round(time.perf_counter() - started, 4)
+    return {
+        "no_query_has_current": "Current layout" in text,
+        "no_query_has_negative": NEGATIVE in text,
+        "no_query_hides_superseded": "Superseded layout" not in text and "Current layout" in text,
+        "no_query_chars": len(text),
+        "no_query_tokens": _encode_len(text),
+        "no_query_seconds": no_query_seconds,
+        "id_hit": bool(found) and found[0][0].id == older.id,
+        "duplicate_files_added": duplicate_added,
+        "stored_records": before,
+        "hook_seconds": hook_seconds,
+        "hook_repeat_empty": json.loads(second) == {},
+        "hook_empty_project": json.loads(first) == {},
+    }
+
+
+def render_report(rows: list[dict[str, object]], extra: dict[str, object]) -> str:
     """Render the measured table. Token cells say n/a when tiktoken is absent."""
 
     def cell(row: dict[str, object], key: str) -> str:
@@ -178,7 +275,30 @@ def render_report(rows: list[dict[str, object]]) -> str:
             f"At {largest['records']} records the brief is {largest['brief_chars']} characters",
             f"and the notes are {largest['all_notes_chars']} characters.",
             "",
+            "The published 0.1.4 run reported 213 brief tokens, 53 handoff tokens, 15475 note tokens,",
+            "and 1069 skill tokens at 82 records. Brief, handoff, and note counts match that run.",
+            "The skill count in the table is this revision.",
+            "",
             "Not measured: model calls, cached tokens, reasoning tokens, agent tool calls, or money.",
+            "",
+            "## Retrieval and lifecycle, same machine",
+            "",
+            "These checks use one store with the planted decision, the planted negative result,",
+            "one superseded decision, and 200 unrelated facts. No model API was called.",
+            "A few hundred records is the inexpensive scale: each save reloads the Markdown store.",
+            "",
+            f"- No-query brief contains the current decision: {extra['no_query_has_current']}.",
+            f"- No-query brief contains the negative result: {extra['no_query_has_negative']}.",
+            f"- No-query brief shows the current layout and hides the superseded one: {extra['no_query_hides_superseded']}.",
+            f"- No-query brief size: {extra['no_query_chars']} characters, {extra['no_query_tokens']} tokens, {extra['no_query_seconds']} seconds.",
+            f"- Search for the older decision id returned it first: {extra['id_hit']}.",
+            f"- Saving the same decision again added {extra['duplicate_files_added']} files "
+            f"(store had {extra['stored_records']} record files before that save).",
+            f"- Two session-start hook calls on an empty project took {extra['hook_seconds']} seconds. "
+            f"The first was empty: {extra['hook_empty_project']}. The second was empty: {extra['hook_repeat_empty']}.",
+            "",
+            "An empty project produces no recovery text. A project with memory is covered by the tables above.",
+            "The hook does not call a model. A live agent session is a separate check and is not claimed here.",
             "",
             "Reproduce: `python -m pip install tiktoken` then `python benchmarks/context_size.py`.",
             "Without tiktoken, token cells are `n/a`.",
@@ -194,6 +314,7 @@ def main() -> None:
     scratch.mkdir(exist_ok=True)
     try:
         rows = [scenario(count, scratch) for count in (8, 40, 80)]
+        extra = extra_checks(scratch)
     finally:
         if scratch.exists():
             for path in sorted(scratch.rglob("*"), reverse=True):
@@ -202,7 +323,7 @@ def main() -> None:
                 elif path.is_dir():
                     path.rmdir()
             scratch.rmdir()
-    report = render_report(rows)
+    report = render_report(rows, extra)
     destination = root / "docs" / "benchmarks" / "context-size.md"
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(report, encoding="utf-8")

@@ -11,14 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from statelore.errors import SecurityError, UsageError
-from statelore.safe_fs import is_reparse_or_symlink
 
 APP_DIR_NAME = "statelore"
 PROJECT_CONFIG_FILE = ".statelore.toml"
 PROJECT_LOCAL_STORE_DIR = ".statelore"
-LEGACY_APP_DIR_NAME = "keeprelay"
-LEGACY_CONFIG_FILE = ".keeprelay.toml"
-LEGACY_LOCAL_STORE_DIR = ".keeprelay"
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _WSL_DRIVE_RE = re.compile(r"^/mnt/([a-zA-Z])(?:/(.*))?$")
@@ -92,23 +88,6 @@ def get_data_dir(override: str | Path | None = None, *, ignore_env: bool = False
     xdg = os.environ.get("XDG_DATA_HOME")
     base_dir = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
     return (base_dir / APP_DIR_NAME).resolve()
-
-
-def legacy_data_dir() -> Path:
-    """Data directory used by the unpublished KeepRelay name.
-
-    An existing store there is reused so a rename does not create an empty memory.
-    """
-    sys_name = platform.system().lower()
-    if sys_name == "windows":
-        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        root = Path(base) if base else Path.home() / "AppData" / "Local"
-        return (root / LEGACY_APP_DIR_NAME / "data").resolve()
-    if sys_name == "darwin":
-        return (Path.home() / "Library" / "Application Support" / LEGACY_APP_DIR_NAME / "data").resolve()
-    xdg = os.environ.get("XDG_DATA_HOME")
-    base_dir = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
-    return (base_dir / LEGACY_APP_DIR_NAME).resolve()
 
 
 def get_cache_dir(override: str | Path | None = None) -> Path:
@@ -216,19 +195,17 @@ def canonical_project_id(workspace_root: Path, git_common_dir: Path | None = Non
 
 @dataclass(frozen=True)
 class ProjectConfig:
-    """Optional project-level configuration read from ``.statelore.toml``."""
+    """Optional project-level configuration read from ``.statelore.toml``.
 
-    project_id: str | None = None
-    store_path: Path | None = None
+    Only the brief budget is used. A project file cannot choose a store or a project id.
+    """
+
     default_budget_chars: int | None = None
 
 
 def load_project_config(project_root: Path) -> ProjectConfig:
-    """Read optional project config. ``.statelore.toml`` wins over the old filename."""
+    """Read the optional budget from ``.statelore.toml``. Other keys are ignored."""
     cfg_path = project_root / PROJECT_CONFIG_FILE
-    if not cfg_path.exists() or cfg_path.is_symlink():
-        legacy = project_root / LEGACY_CONFIG_FILE
-        cfg_path = legacy if legacy.exists() and not legacy.is_symlink() else cfg_path
     if not cfg_path.exists() or cfg_path.is_symlink():
         return ProjectConfig()
     try:
@@ -239,40 +216,17 @@ def load_project_config(project_root: Path) -> ProjectConfig:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise UsageError(f"Invalid {PROJECT_CONFIG_FILE}: {exc}") from exc
 
-    project_id: str | None = None
-    if "project_id" in data:
-        if not isinstance(data["project_id"], str):
-            raise UsageError("project_id in .statelore.toml must be a string.")
-        project_id = validate_safe_slug(data["project_id"], field_name="project_id")
-
-    store_path: Path | None = None
-    if "store_path" in data:
-        if not isinstance(data["store_path"], str) or not data["store_path"].strip():
-            raise UsageError("store_path in .statelore.toml must be a non-empty string.")
-        raw_sp = Path(data["store_path"]).expanduser()
-        store_path = raw_sp.resolve() if raw_sp.is_absolute() else (project_root / raw_sp).resolve()
-
     budget: int | None = None
     if "default_budget_chars" in data:
         val = data["default_budget_chars"]
         if not isinstance(val, int) or isinstance(val, bool) or val < 500 or val > 100_000:
             raise UsageError("default_budget_chars must be an integer between 500 and 100000.")
         budget = val
-
-    return ProjectConfig(
-        project_id=project_id,
-        store_path=store_path,
-        default_budget_chars=budget,
-    )
+    return ProjectConfig(default_budget_chars=budget)
 
 
 def _has_project_marker(candidate: Path) -> bool:
-    return (
-        (candidate / PROJECT_CONFIG_FILE).is_file()
-        or (candidate / LEGACY_CONFIG_FILE).is_file()
-        or (candidate / PROJECT_LOCAL_STORE_DIR).is_dir()
-        or (candidate / LEGACY_LOCAL_STORE_DIR).is_dir()
-    )
+    return (candidate / PROJECT_CONFIG_FILE).is_file() or (candidate / PROJECT_LOCAL_STORE_DIR).is_dir()
 
 
 def find_project_marker_root(start_dir: Path) -> Path | None:
@@ -308,23 +262,12 @@ def install_store_hint(project_root: Path, store_dir: Path) -> str | None:
 def default_user_store_dir(project_id: str, *, ignore_env: bool = False) -> Path:
     """Return the per-project store outside the checkout.
 
-    ``STATELORE_STORE`` or ``STATELORE_HOME`` relocates that directory. Otherwise
-    an existing KeepRelay data directory is reused when the StateLore directory
-    does not exist yet. A directory inside the project is never selected here.
-    ``ignore_env`` is used when those variables point back into the checkout.
+    ``STATELORE_STORE`` or ``STATELORE_HOME`` relocates that directory. A directory
+    inside the project is never selected here. ``ignore_env`` is used when those
+    variables point back into the checkout.
     """
     project_id = validate_safe_slug(project_id, field_name="project_id")
-    chosen = get_data_dir(ignore_env=ignore_env) / "projects" / project_id
-    if not ignore_env and (os.environ.get("STATELORE_STORE") or os.environ.get("STATELORE_HOME")):
-        return chosen
-    legacy = legacy_data_dir() / "projects" / project_id
-    try:
-        legacy_exists = legacy.exists()
-    except OSError:
-        legacy_exists = False
-    if not chosen.exists() and legacy_exists and not is_reparse_or_symlink(legacy):
-        return legacy
-    return chosen
+    return get_data_dir(ignore_env=ignore_env) / "projects" / project_id
 
 
 def resolve_project_store_dir(
@@ -338,8 +281,8 @@ def resolve_project_store_dir(
     """Resolve ``(project_id, user store, project_config)``.
 
     The store is the user directory for this checkout. ``--store``, ``--project-id``,
-    ``init``, ``store_path``, and a project ``.statelore`` directory do not select
-    another project's memory. The id comes from the checkout.
+    ``init``, and a project ``.statelore`` directory do not select another project's
+    memory. The id comes from the checkout.
     """
     resolved_root = workspace_root.resolve()
     cfg = load_project_config(resolved_root)

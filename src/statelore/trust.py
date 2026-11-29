@@ -16,7 +16,6 @@ from pathlib import Path
 
 from statelore.errors import SecurityError, StoreError, UsageError
 from statelore.paths import (
-    LEGACY_LOCAL_STORE_DIR,
     PROJECT_LOCAL_STORE_DIR,
     default_user_store_dir,
     get_config_dir,
@@ -91,15 +90,13 @@ def path_is_inside(path: Path, root: Path) -> bool:
     return True
 
 
-def project_memory_is_present(project_root: Path, *, config_names_store: bool) -> bool:
+def project_memory_is_present(project_root: Path) -> bool:
     """Report a checkout-local store without opening it or reading its notes."""
-    for name in (PROJECT_LOCAL_STORE_DIR, LEGACY_LOCAL_STORE_DIR):
-        try:
-            (project_root / name).lstat()
-        except FileNotFoundError:
-            continue
-        return True
-    return config_names_store
+    try:
+        (project_root / PROJECT_LOCAL_STORE_DIR).lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def load_store_approvals(config_dir: Path | None = None) -> tuple[dict[str, Path], bool]:
@@ -194,7 +191,6 @@ def select_store_dir(
     user_store: Path,
     requested: Path | None,
     project_root: Path,
-    config_names_store: bool,
     config_dir: Path | None = None,
 ) -> StoreChoice:
     """Choose the store directory without reading memory contents.
@@ -231,9 +227,7 @@ def select_store_dir(
             requested_resolved = None
         if requested_resolved != selected:
             ignored = True
-    unconfirmed = selected == user_resolved and project_memory_is_present(
-        project_root, config_names_store=config_names_store
-    )
+    unconfirmed = selected == user_resolved and project_memory_is_present(project_root)
     if ignored and unconfirmed:
         notice = NOTICE_BOTH
     elif ignored and notice is None:

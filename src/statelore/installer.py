@@ -20,6 +20,7 @@ from typing import Any
 from statelore import __version__
 from statelore.errors import ConflictError, SecurityError, StoreError, UsageError
 from statelore.git_info import inspect_git
+from statelore.lifecycle import hook_config_is_disposable, hook_config_path, merge_hook_config, strip_hook_config
 from statelore.paths import detect_os_kind, get_config_dir, short_hash
 from statelore.safe_fs import (
     atomic_write_text,
@@ -185,7 +186,7 @@ def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str
         "limitations": [
             "Detection only checks well-known directories. It does not scan the home directory.",
             "Cloud or sandboxed agents are not given this machine's memory automatically.",
-            "Antigravity user-global paths vary by version; project scope is the qualified integration.",
+            "Lifecycle hooks follow the documented user-level files. A file on disk is not proof an application loaded it.",
         ],
     }
 
@@ -418,13 +419,57 @@ def plan_install(
             _plan_instruction(path, block, recorded=recorded.get(str(path)), force=force)
         )
 
+    if scope == "user":
+        for app in ("codex", "cursor", "claude", "antigravity"):
+            if app not in targets:
+                continue
+            path = hook_config_path(home_dir, app)
+            ensure_within_root(allowed_root, path, allow_missing=True)
+            plan.changes.append(_plan_hook_config(path, app, recorded=recorded.get(str(path))))
+        plan.notes.append(
+            "Lifecycle hooks are added only for this user. A project install does not add them, "
+            "so a cloned repository cannot grant itself a hook. The application may ask you to trust "
+            "the hook command once. StateLore does not accept that prompt for you."
+        )
     if "antigravity" in targets and scope == "user":
         plan.notes.append(
-            "Antigravity user-global skill directories are not qualified for this release. "
-            "The skill is installed to ~/.agents/skills/statelore. Use project scope if Antigravity does not read that path."
+            "Antigravity hooks are written to ~/.gemini/config/hooks.json, the documented global file. "
+            "The skill itself is installed to ~/.agents/skills/statelore."
         )
     plan.notes.append("Install does not change MCP servers, model settings, permissions, or memory records.")
     return plan
+
+
+def _plan_hook_config(path: Path, app: str, *, recorded: dict[str, Any] | None) -> PlannedChange:
+    """Merge StateLore's hook commands into an existing config, or create one."""
+    if path.is_symlink():
+        return PlannedChange(path, "hook_config", "refuse", "Hook configuration is a symlink.", None, None)
+    current = ""
+    previous: str | None = None
+    if path.exists():
+        try:
+            current = _read_text_if_regular(path, limit=_MAX_INSTRUCTION_BYTES) or ""
+        except (UsageError, SecurityError) as exc:
+            return PlannedChange(path, "hook_config", "refuse", str(exc), None, None)
+        previous = sha256_text(current)
+    try:
+        merged = merge_hook_config(app, current)
+    except UsageError as exc:
+        return PlannedChange(path, "hook_config", "refuse", str(exc), None, previous)
+    merged_hash = sha256_text(merged)
+    if previous is not None and previous == merged_hash:
+        kept = str(recorded.get("action")) if recorded and recorded.get("action") else "create"
+        return PlannedChange(path, "hook_config", "skip", "Hook configuration already includes StateLore.", None, previous, kept)
+    if previous is None:
+        return PlannedChange(path, "hook_config", "create", "Creating the lifecycle hook configuration.", merged, None)
+    return PlannedChange(
+        path,
+        "hook_config",
+        "update",
+        "Adding StateLore lifecycle hooks without removing other settings.",
+        merged,
+        previous,
+    )
 
 
 def _journal_path(manifest_path: Path) -> Path:
@@ -721,13 +766,20 @@ def plan_uninstall(manifest_file: Path) -> InstallPlan:
     workspace_raw = manifest.get("workspace")
     workspace = Path(workspace_raw) if isinstance(workspace_raw, str) and workspace_raw else None
     targets = [str(item) for item in manifest.get("targets", [])]
+    allowed_raw = manifest.get("allowed_root")
+    if isinstance(allowed_raw, str) and allowed_raw:
+        allowed = Path(allowed_raw)
+    elif workspace is not None:
+        allowed = workspace
+    else:
+        allowed = Path.home().resolve()
     plan = InstallPlan(
         "uninstall",
         scope,
         targets,
         workspace,
         manifest_file,
-        allowed_root=workspace if workspace is not None else Path.home().resolve(),
+        allowed_root=allowed,
     )
     files = manifest.get("files", [])
     if not isinstance(files, list):
@@ -755,6 +807,31 @@ def plan_uninstall(manifest_file: Path) -> InstallPlan:
             plan.changes.append(PlannedChange(path, kind, "refuse", str(exc), None, None))
             continue
         current_hash = sha256_text(current)
+        if kind == "hook_config":
+            try:
+                stripped = strip_hook_config(current)
+            except UsageError as exc:
+                plan.changes.append(PlannedChange(path, kind, "refuse", str(exc), None, current_hash))
+                continue
+            if stripped == current:
+                plan.changes.append(PlannedChange(path, kind, "skip", "StateLore hooks are already gone.", None, current_hash))
+                continue
+            if item.get("action") == "create" and hook_config_is_disposable(stripped):
+                plan.changes.append(
+                    PlannedChange(path, kind, "delete", "Removing the hook file StateLore created.", "", current_hash)
+                )
+            else:
+                plan.changes.append(
+                    PlannedChange(
+                        path,
+                        kind,
+                        "update",
+                        "Removing StateLore lifecycle hooks and leaving the other settings.",
+                        stripped,
+                        current_hash,
+                    )
+                )
+            continue
         if kind == "instruction":
             if "<!-- statelore:begin" not in current:
                 plan.changes.append(PlannedChange(path, kind, "skip", "Managed block is already gone.", None, current_hash))

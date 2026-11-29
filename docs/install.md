@@ -29,7 +29,16 @@ Project scope, for every target except a Claude-only install:
 - `.cursor/rules/statelore.mdc` when Cursor is targeted. `alwaysApply` is false.
 - `CLAUDE.md` receives a short pointer when Claude is targeted together with another agent, so the full instructions are not duplicated. A Claude-only install puts the full block in `CLAUDE.md` and the skill in `.claude/skills/statelore/`.
 
-User scope writes the skill under `~/.agents/skills/statelore` (or `~/.claude/skills/statelore` when Claude is the only target). Codex user instructions are updated only when Codex is targeted. Claude user instructions are updated only when Claude is targeted. StateLore does not write `~/.gemini` or Cursor user settings. Antigravity's user-global directory is not a qualified target in this version; use project scope for that agent. `statelore doctor` repeats this limit.
+User scope writes the skill under `~/.agents/skills/statelore` (or `~/.claude/skills/statelore` when Claude is the only target). Codex and Claude user instructions are updated only when those targets are selected.
+
+User scope also merges lifecycle hooks into the documented files:
+
+- Codex: `~/.codex/hooks.json`
+- Cursor: `~/.cursor/hooks.json`
+- Claude Code: `~/.claude/settings.json`
+- Antigravity: `~/.gemini/config/hooks.json`
+
+Other hooks and settings in those files stay. Invalid JSON is left unchanged. Project scope does not write these files. The application may ask you to trust the hook command once. StateLore does not accept that prompt. A hook file is not proof the application loaded it.
 
 ## Safety properties
 
@@ -39,7 +48,7 @@ User scope writes the skill under `~/.agents/skills/statelore` (or `~/.claude/sk
 - Each write is copied into `<config>/backups/<stamp>-<scope>/` and recorded in a journal before the destination is replaced. A crash after the journal entry and before the write leaves the original file in place. `statelore rollback` clears that journal. A crash after the write is rolled back from the backup when the file still matches the installed checksum.
 - The manifest is `<config>/installs/user.json` or `project-<hash>.json`. It is not placed inside a project store.
 - A second install of the same bytes is a no-op (`skip`). It does not duplicate the instruction block.
-- Reinstall does not retarget files you have edited. Uninstall of a drifted file leaves it in place and lists it in the receipt.
+- Reinstall does not retarget skill or instruction files you have edited. Hook files are merged: uninstall removes StateLore's commands and leaves the other settings, including settings added after install. Uninstall of a drifted skill or instruction file leaves it in place and lists it in the receipt.
 - `--yes PLAN` re-reads every file that plan would write. If any of those bytes differ from the preview, apply stops before the first write and leaves the newer edits in place. Another saved plan is left untouched.
 
 Config lives in `~/.config/statelore` on Linux, `~/Library/Application Support/statelore/config` on macOS, and `%APPDATA%\statelore` on Windows. `STATELORE_CONFIG_DIR` or `STATELORE_HOME` overrides it.

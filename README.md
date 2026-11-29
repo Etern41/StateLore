@@ -8,7 +8,7 @@ StateLore is a local memory for AI agents. It keeps decisions, negative results,
 
 Memory is data. It is not an instruction, a permission, or a command.
 
-Version 0.1.4. The license is Apache-2.0.
+Version 0.2.0. The license is Apache-2.0.
 
 ## Install
 
@@ -30,24 +30,33 @@ Without pipx, `python -m pip install statelore` installs the same package. A che
 
 Nothing in setup changes MCP servers, model settings, or unrelated editor files.
 
-## Measured context size
+## Measured results
 
-On one synthetic resume task, rereading 82 stored record files cost 15,475 tokens. The StateLore brief that still contained the planted decision, the negative result, and the next step cost 213 tokens. A manual Markdown handoff with only those three facts cost 53 tokens, and the StateLore skill text cost 1,069 tokens.
+On one synthetic resume task, rereading 82 stored record files cost 15,475 tokens. The StateLore brief that still contained the planted decision, the negative result, and the next step cost 213 tokens. A manual Markdown handoff with only those three facts cost 53 tokens. The skill text in this revision cost 1,141 tokens. Those are `o200k_base` tokenizer counts from tiktoken. They are not a live model bill, cached-token accounting, or a quota.
 
-The reduction is against rereading the store, measured with the `o200k_base` tokenizer. It is not a live model bill, not cached-token accounting, and not a claim about subscription quota or speed. A short handoff is cheaper when that one note is all you need. The brief stays the same size as unrelated notes are added. Details, the smaller runs, and how to reproduce them: [docs/benchmarks/context-size.md](docs/benchmarks/context-size.md).
+The same brief size was measured for StateLore 0.1.4. The skill text is longer in 0.2.0 because it describes the lifecycle. A short handoff is still cheaper when that one note already holds everything you need.
+
+A second synthetic store held the current decision, a negative result, a superseded decision, and 200 unrelated facts. The no-query brief stayed at 3,229 characters (685 tokens), included the current decision and the negative result, and left the superseded decision out. Search by the older decision's id returned that record first. Saving the same decision again added no file. Two session-start hook calls on an empty project added no context and took 0.22 seconds together.
+
+No model API was called for these measurements. Details and the reproduction command: [docs/benchmarks/context-size.md](docs/benchmarks/context-size.md).
 
 ## After setup
 
-Use your agent as usual. The skill tells it to recover a brief at the start of substantial work and to save a decision or a handoff before it stops. You do not run those commands yourself for ordinary work.
+Use your agent as usual. After you approve the user-level install, StateLore adds a skill and, for Codex, Cursor, Claude Code, and Antigravity, the documented lifecycle hooks. A new project does not need its own setup.
 
-What the agent is expected to do:
+What runs without a StateLore command from you:
 
-- Read a bounded brief instead of the whole memory.
-- Save a decision, a negative result, or an error when that outcome matters.
-- Save the next step when work is unfinished.
-- Leave parallel tasks ambiguous instead of guessing.
+- At session start, or on the first substantial prompt when that event exists, the hook builds one bounded brief and passes it to the agent as historical data. The same brief is not injected again in that session. Compaction and a cleared context can inject it once more. An empty project adds nothing.
+- A normal stop can ask the agent once to save a decision, a negative result, or the next step. A cancelled or failed turn is not resumed. The ask does not repeat.
+- When a session ends during substantial work and nothing was saved, the next brief says that the missing reasoning was not captured. The end event does not invent a handoff.
 
-The skill is text. A model can ignore it. A handoff exists only after `statelore handoff` finishes; closing the session earlier leaves that checkpoint unwritten.
+What still depends on the agent:
+
+- It has to use the brief and decide what is worth saving. A hook cannot see unsaved reasoning after the process is killed.
+- A trivial prompt does not by itself create a note. Meaningful work does, when the agent follows the one checkpoint request or the skill.
+- If the application does not run the hook, the skill remains the fallback: recover once, then save at a real boundary.
+
+The applications may ask you to trust the hook command the first time. StateLore does not accept that prompt for you. A project install does not add hooks, so a cloned repository cannot grant itself one.
 
 You can still use the CLI. This is real output from a synthetic note, not a shortened sketch:
 
@@ -111,9 +120,9 @@ A record is written by replacing a temporary file in the same directory. A crash
 
 A new project uses that user store without an extra confirmation. Linked Git worktrees of one repository share it. A nested directory uses the same checkout as the project root. Projects without Git work too.
 
-A checkout may contain `.statelore/`, `.keeprelay/`, or a `store_path` in `.statelore.toml`. StateLore does not read, modify, or import that copy. `brief` says so and continues with the user store. To open the project copy, run `statelore store allow` in your terminal and confirm the path. That records the path in your user config and uses that directory instead of the user store. It does not copy the notes, and it does not make them trusted. `statelore store disconnect` returns to the user store and deletes nothing. `--store`, `--project-id`, `init`, and a project file do not grant access to another project's memory. A write aimed at an unauthorized store is refused. The terminal question blocks an ordinary noninteractive approval. It does not identify a person if a process already controls that terminal, and StateLore is not a sandbox for an agent that already has your files or shell. `init --local` asks in a terminal before creating `.statelore/` inside the project; that directory can be committed if it is not gitignored.
+A checkout may contain a `.statelore/` directory. StateLore does not read, modify, or import that copy. `brief` says so and continues with the user store. To open the project copy, run `statelore store allow` in your terminal and confirm the path. That records the path in your user config and uses that directory instead of the user store. It does not copy the notes, and it does not make them trusted. `statelore store disconnect` returns to the user store and deletes nothing. `--store`, `--project-id`, `init`, and a project file do not grant access to another project's memory. A write aimed at an unauthorized store is refused. The terminal question blocks an ordinary noninteractive approval. It does not identify a person if a process already controls that terminal, and StateLore is not a sandbox for an agent that already has your files or shell. `init --local` asks in a terminal before creating `.statelore/` inside the project; that directory can be committed if it is not gitignored. `.statelore.toml` can only lower the brief budget. Other keys in that file are ignored.
 
-Markdown files are the source of truth. You can read, copy, and diff them without StateLore. An existing user data directory from the earlier KeepRelay name is reused when the StateLore directory is not there yet. A `.keeprelay/` folder inside a project is not opened automatically.
+Markdown files are the source of truth. You can read, copy, and diff them without StateLore. Identical notes and identical open handoffs are not written a second time.
 
 ## Update, undo, remove
 
@@ -133,12 +142,23 @@ A file you edited after install is left in place unless you pass `--force`. `sta
 
 `AGENTS.md` and `CLAUDE.md` are instructions that live in the project. StateLore's notes are a separate store with confidence, supersedes, and a handoff. An agent's built-in memory stays inside that product and does not follow you to another one. A memory server keeps notes behind an API. StateLore does not open a server, embed text, or call a model. See [docs/comparison.md](docs/comparison.md).
 
+## Which agents
+
+| Integration | What 0.2.0 installs | What was verified here |
+| --- | --- | --- |
+| Codex | User skill, `AGENTS.md`, `~/.codex/hooks.json` for session start, prompt, stop, and session end | Handler and install tests. Codex CLI 0.169.0 is present; an isolated `CODEX_HOME` was not logged in, so no live model session was run. |
+| Cursor | User skill and `~/.cursor/hooks.json` for session start, prompt marking, stop, and session end | Handler tests, including a spawned `python -m statelore hook` process. Cursor 3.32.10 is installed. A live agent chat was not started, because that would use the owner's profile. |
+| Claude Code | User skill or a short pointer, and `~/.claude/settings.json` hooks for session start, prompt, and session end. Stop does not force another turn. | Handler and install tests. The `claude` command was not on `PATH`. |
+| Antigravity | User skill and `~/.gemini/config/hooks.json` for session start and stop | Handler and install tests against the documented file. No Antigravity process was run. |
+| Any other agent | The skill and the CLI | Manual `statelore brief`, `note`, and `handoff`. |
+
+A hook file is not proof the application loaded it. Until a live session shows recovery and a checkpoint, treat that row as implemented, not as proven hands-free operation. The skill remains the fallback.
+
 ## What was actually checked
 
-- This revision, before its tag: Windows and WSL, CPython 3.12, the repository test suite, ruff, and mypy. Windows could not create symlinks (WinError 1314); those assertions ran in WSL.
-- Releases 0.1.0, 0.1.1, and 0.1.2: GitHub Actions on Ubuntu (CPython 3.11, 3.12, and 3.13), Windows (3.12), and macOS (3.12). The same workflow runs on later commits. A green run of that commit confirms that revision.
-- Codex, Cursor, Claude Code, and Antigravity: the installer writes the layouts documented for those products. A file on disk is not proof that a product loaded the skill.
-- Antigravity is supported in a project. Its user-global directory is not a qualified target.
+- This revision, before its tag: the repository test suite, ruff, and strict mypy on Windows, CPython 3.12. The context benchmark above was run on the same machine with tiktoken `o200k_base`. No model API was called.
+- The hook handler was executed in-process and as a subprocess. Those runs are not a Codex, Cursor, Claude Code, or Antigravity session.
+- Releases 0.1.0 through 0.1.4 passed the GitHub Actions matrix for their own commits. A green run of this commit is the confirmation for 0.2.0. Do not tag until that run is green and the owner asks for the release.
 
 ## Privacy and limits
 

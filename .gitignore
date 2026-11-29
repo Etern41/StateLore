@@ -15,6 +15,7 @@ venv/
 env/
 
 # Test and tool caches
+.benchmark-tmp/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

@@ -20,9 +20,9 @@ The brief uses query `notes`, 12 records, and a 6000-character budget.
 
 | Records | Brief tokens | Handoff tokens | All notes tokens | Skill tokens | Brief chars | Note chars | Seconds | Recovered |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | 213 | 53 | 1795 | 1069 | 823 | 8411 | 0.0083 | yes |
-| 42 | 213 | 53 | 7875 | 1069 | 823 | 38583 | 0.0317 | yes |
-| 82 | 213 | 53 | 15475 | 1069 | 823 | 76303 | 0.0425 | yes |
+| 10 | 213 | 53 | 1795 | 1141 | 823 | 8411 | 0.0075 | yes |
+| 42 | 213 | 53 | 7875 | 1141 | 823 | 38583 | 0.0214 | yes |
+| 82 | 213 | 53 | 15475 | 1141 | 823 | 76303 | 0.0545 | yes |
 
 ## How to read this
 
@@ -35,7 +35,28 @@ fence and the skill text. The brief still returns the planted facts after filler
 At 82 records the brief is 823 characters
 and the notes are 76303 characters.
 
+The published 0.1.4 run reported 213 brief tokens, 53 handoff tokens, 15475 note tokens,
+and 1069 skill tokens at 82 records. Brief, handoff, and note counts match that run.
+The skill count in the table is this revision.
+
 Not measured: model calls, cached tokens, reasoning tokens, agent tool calls, or money.
+
+## Retrieval and lifecycle, same machine
+
+These checks use one store with the planted decision, the planted negative result,
+one superseded decision, and 200 unrelated facts. No model API was called.
+A few hundred records is the inexpensive scale: each save reloads the Markdown store.
+
+- No-query brief contains the current decision: True.
+- No-query brief contains the negative result: True.
+- No-query brief shows the current layout and hides the superseded one: True.
+- No-query brief size: 3229 characters, 685 tokens, 0.2368 seconds.
+- Search for the older decision id returned it first: True.
+- Saving the same decision again added 0 files (store had 204 record files before that save).
+- Two session-start hook calls on an empty project took 0.2246 seconds. The first was empty: True. The second was empty: True.
+
+An empty project produces no recovery text. A project with memory is covered by the tables above.
+The hook does not call a model. A live agent session is a separate check and is not claimed here.
 
 Reproduce: `python -m pip install tiktoken` then `python benchmarks/context_size.py`.
 Without tiktoken, token cells are `n/a`.

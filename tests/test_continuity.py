@@ -14,7 +14,6 @@ from statelore.git_info import AncestorCheck, GitState, check_commit_ancestry, i
 from statelore.graph import analyze_records
 from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.paths import (
-    LEGACY_LOCAL_STORE_DIR,
     PROJECT_LOCAL_STORE_DIR,
     canonical_project_id,
     compute_checkout_id,
@@ -268,7 +267,7 @@ def test_archiving_a_superseding_record_does_not_restore_the_old_one(tmp_path: P
 def test_legacy_local_store_is_not_selected_automatically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
     project = tmp_path / "project"
-    local = project / LEGACY_LOCAL_STORE_DIR
+    local = project / ".keeprelay"
     local.mkdir(parents=True)
     marker = local / "records"
     marker.mkdir()

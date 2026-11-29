@@ -39,11 +39,12 @@ from statelore.installer import (
     rollback_install,
     save_pending_plan,
 )
+from statelore.lifecycle import attach_operational_notice, handle_hook, record_checkpoint
 from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.outline import format_outline_text, outline_file
 from statelore.paths import (
-    LEGACY_LOCAL_STORE_DIR,
     PROJECT_LOCAL_STORE_DIR,
+    compute_checkout_id,
     find_project_marker_root,
     get_config_dir,
     install_store_hint,
@@ -223,6 +224,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     doctor_p = sub.add_parser("doctor", help="Check the environment, skill, install manifest, and store.")
     doctor_p.set_defaults(func=cmd_doctor)
+
+    hook_p = sub.add_parser("hook", help="Lifecycle adapter. Agents install this; it is not a memory command.")
+    hook_p.add_argument("--app", required=True, choices=("codex", "cursor", "claude", "antigravity"))
+    hook_p.add_argument("--event", required=True, choices=("recover", "stop", "end", "mark"))
+    hook_p.set_defaults(func=cmd_hook)
     return parser
 
 
@@ -264,7 +270,7 @@ def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState,
 
 
 def _context(args: argparse.Namespace, *, local: bool = False, write: bool = False) -> AppContext:
-    workspace, project_root, git_state, project_id, user_store, cfg = _workspace_identity(args)
+    workspace, project_root, git_state, project_id, user_store, _cfg = _workspace_identity(args)
     if args.store and local:
         raise UsageError("Use either --store or --local, not both.")
     explicit_id = validate_safe_slug(args.project_id, field_name="project_id") if args.project_id else None
@@ -287,7 +293,6 @@ def _context(args: argparse.Namespace, *, local: bool = False, write: bool = Fal
         user_store=user_store,
         requested=requested,
         project_root=project_root,
-        config_names_store=cfg.store_path is not None,
     )
     if write and requested is not None:
         try:
@@ -338,20 +343,12 @@ def _local_store_choice(project_root: Path, requested: str | None) -> Path:
         if not path.is_absolute():
             path = project_root / path
         return path
-    found: list[Path] = []
-    for name in (PROJECT_LOCAL_STORE_DIR, LEGACY_LOCAL_STORE_DIR):
-        candidate = project_root / name
-        if is_reparse_or_symlink(candidate):
-            continue
-        if candidate.is_dir():
-            found.append(candidate)
-    if len(found) == 1:
-        return found[0]
-    if not found:
-        raise UsageError(
-            "Name the directory with --path. A path inside project configuration is not used."
-        )
-    raise UsageError("Both .statelore and .keeprelay exist. Pass --path to choose one.")
+    candidate = project_root / PROJECT_LOCAL_STORE_DIR
+    if is_reparse_or_symlink(candidate):
+        raise UsageError("Name the directory with --path. Refusing to follow a link.")
+    if candidate.is_dir():
+        return candidate
+    raise UsageError("Name the directory with --path. A path inside project configuration is not used.")
 
 
 def _require_matching_project_id(args: argparse.Namespace, project_id: str) -> None:
@@ -465,6 +462,7 @@ def cmd_brief(args: argparse.Namespace) -> int:
     )
     result.store_notice = ctx.store_notice
     result.store_origin = ctx.store_origin
+    attach_operational_notice(result, ctx.project_root)
     if args.format == "json":
         print(json.dumps(brief_json_document(result), indent=2, ensure_ascii=False))
     else:
@@ -497,14 +495,13 @@ def cmd_note(args: argparse.Namespace) -> int:
         allow_sensitive=args.allow_sensitive,
         force_supersede=args.force_supersede,
     )
+    record_checkpoint(compute_checkout_id(ctx.project_root))
     _emit(args, f"Saved record {record.id} ({record.kind.value}, {record.confidence.value}).", record.to_dict())
     return 0
 
 
 def cmd_handoff(args: argparse.Namespace) -> int:
     ctx = _context(args, write=True)
-    from statelore.paths import compute_checkout_id
-
     handoff = ctx.store.add_handoff(
         task=args.task,
         summary=args.summary,
@@ -524,6 +521,7 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         body=args.body,
         allow_sensitive=args.allow_sensitive,
     )
+    record_checkpoint(compute_checkout_id(ctx.project_root))
     _emit(args, f"Saved handoff {handoff.id} for task {handoff.task} ({handoff.status.value}).", handoff.to_dict())
     return 0
 
@@ -837,6 +835,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         lines.append("No install drift or skill errors found.")
     _emit(args, "\n".join(lines), report)
     return 0 if not problems and store_ok is not False else 1
+
+
+def cmd_hook(args: argparse.Namespace) -> int:
+    """Read one hook payload and write one JSON result. Exit 0 even when there is nothing to add."""
+    raw = sys.stdin.read(256 * 1024 + 1)
+    sys.stdout.write(handle_hook(args.app, args.event, raw))
+    return 0
 
 
 def format_plan(plan: Any) -> str:

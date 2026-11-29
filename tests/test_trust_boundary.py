@@ -12,7 +12,6 @@ from statelore.model import Confidence, RecordKind
 from statelore.paths import (
     canonical_project_id,
     default_user_store_dir,
-    legacy_data_dir,
     resolve_project_store_dir,
 )
 from statelore.store import MemoryStore
@@ -203,7 +202,7 @@ def test_config_inside_the_project_cannot_approve_a_store(
     assert note.read_bytes() == before
 
 
-def test_legacy_user_data_dir_is_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_old_user_data_dir_is_not_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "datahome"
     monkeypatch.delenv("STATELORE_HOME", raising=False)
     monkeypatch.delenv("STATELORE_STORE", raising=False)
@@ -211,7 +210,10 @@ def test_legacy_user_data_dir_is_reused(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("XDG_DATA_HOME", str(root))
     monkeypatch.setattr(Path, "home", lambda: root / "home")
     project_id = "proj-abcd1234"
-    legacy = legacy_data_dir() / "projects" / project_id
-    legacy.mkdir(parents=True)
-    (legacy / "store.toml").write_text("schema_version = 1\n", encoding="utf-8")
-    assert default_user_store_dir(project_id) == legacy.resolve()
+    old = root / "keeprelay" / "data" / "projects" / project_id
+    old.mkdir(parents=True)
+    (old / "store.toml").write_text("schema_version = 1\n", encoding="utf-8")
+    chosen = default_user_store_dir(project_id)
+    assert chosen != old.resolve()
+    assert chosen.name == project_id
+    assert "statelore" in chosen.parts

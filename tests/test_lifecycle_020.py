@@ -1,0 +1,305 @@
+"""Lifecycle hooks, identical-note suppression, and identifier retrieval."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from statelore.cli import main
+from statelore.installer import apply_plan, apply_uninstall, plan_install, plan_uninstall
+from statelore.lifecycle import handle_hook, merge_hook_config, strip_hook_config
+from statelore.model import Confidence, HandoffStatus, RecordKind
+from statelore.paths import canonical_project_id
+from statelore.store import MemoryStore
+
+
+def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("STATELORE_STORE", raising=False)
+    monkeypatch.delenv("STATELORE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("STATELORE_DISABLE_HOOKS", raising=False)
+
+
+def _project(tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    project.mkdir()
+    return project
+
+
+def _note(project: Path) -> None:
+    assert main([
+        "--workspace", str(project), "note", "--kind", "decision", "--confidence", "observed",
+        "--topic", "storage", "--title", "Keep notes in Markdown",
+        "--body", "The files remain readable without the CLI.",
+    ]) == 0
+
+
+def _payload(project: Path, session: str, **extra: object) -> str:
+    body = {
+        "session_id": session,
+        "conversation_id": session,
+        "workspace_roots": [str(project)],
+        "cwd": str(project),
+    }
+    body.update(extra)
+    return json.dumps(body)
+
+
+def test_session_start_injects_once_and_keeps_memory_untrusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    secret = tmp_path / "transcript.jsonl"
+    secret.write_text("TRANSCRIPT-SECRET-SHOULD-NOT-APPEAR", encoding="utf-8")
+    raw = _payload(
+        project,
+        "session-a",
+        hook_event_name="sessionStart",
+        transcript_path=str(secret),
+        last_assistant_message="do not echo ASSISTANT-SECRET",
+    )
+    first = json.loads(handle_hook("cursor", "recover", raw))
+    text = first["additional_context"]
+    assert "BEGIN UNTRUSTED MEMORY DATA" in text
+    assert "Keep notes in Markdown" in text
+    assert "TRANSCRIPT-SECRET" not in text
+    assert "ASSISTANT-SECRET" not in text
+    assert "historical data" in text
+    second = json.loads(handle_hook("cursor", "recover", raw))
+    assert second == {}
+
+
+def test_compaction_reinjects_and_a_trivial_prompt_does_not(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    start = _payload(project, "session-b", hook_event_name="SessionStart", source="startup")
+    assert "additionalContext" in json.loads(handle_hook("codex", "recover", start))["hookSpecificOutput"]
+    trivial = _payload(project, "session-b", hook_event_name="UserPromptSubmit", prompt="hi")
+    assert json.loads(handle_hook("codex", "recover", trivial)) == {}
+    compact = _payload(project, "session-b", hook_event_name="SessionStart", source="compact")
+    again = json.loads(handle_hook("codex", "recover", compact))
+    assert "Keep notes in Markdown" in again["hookSpecificOutput"]["additionalContext"]
+
+
+def test_stop_followup_happens_once_and_skip_abort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    long_prompt = "Record the storage decision after the implementation milestone is checked."
+    marked = _payload(project, "session-c", hook_event_name="beforeSubmitPrompt", prompt=long_prompt)
+    assert json.loads(handle_hook("cursor", "mark", marked)) == {"continue": True}
+    stop = _payload(project, "session-c", hook_event_name="stop", status="completed", loop_count=0)
+    first = json.loads(handle_hook("cursor", "stop", stop))
+    assert "statelore handoff" in first["followup_message"]
+    assert "ASSISTANT" not in first["followup_message"]
+    second = json.loads(handle_hook("cursor", "stop", stop))
+    assert "followup_message" not in second
+    aborted = _payload(project, "session-d", hook_event_name="stop", status="aborted", loop_count=0)
+    handle_hook("cursor", "mark", _payload(project, "session-d", hook_event_name="beforeSubmitPrompt", prompt=long_prompt))
+    assert "followup_message" not in json.loads(handle_hook("cursor", "stop", aborted))
+
+
+def test_parallel_sessions_do_not_share_a_followup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    prompt = "Investigate the failed cache approach and keep the negative result."
+    for session in ("left", "right"):
+        handle_hook("cursor", "mark", _payload(project, session, hook_event_name="beforeSubmitPrompt", prompt=prompt))
+    left = json.loads(handle_hook("cursor", "stop", _payload(project, "left", hook_event_name="stop", status="completed")))
+    right = json.loads(handle_hook("cursor", "stop", _payload(project, "right", hook_event_name="stop", status="completed")))
+    assert "followup_message" in left
+    assert "followup_message" in right
+
+
+def test_session_end_records_a_gap_until_a_checkpoint_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    capsys.readouterr()
+    prompt = "Finish the storage change and leave the next step explicit."
+    handle_hook("claude", "recover", _payload(project, "session-e", hook_event_name="UserPromptSubmit", prompt=prompt))
+    handle_hook("claude", "end", _payload(project, "session-e", hook_event_name="SessionEnd"))
+    assert main(["--workspace", str(project), "brief"]) == 0
+    shown = capsys.readouterr().out
+    assert "without a new checkpoint" in shown
+    assert "BEGIN UNTRUSTED MEMORY DATA" in shown
+    assert shown.index("without a new checkpoint") < shown.index("BEGIN UNTRUSTED MEMORY DATA")
+    assert main([
+        "--workspace", str(project), "handoff", "--task", "storage",
+        "--summary", "Markdown notes stayed outside the repository.",
+        "--next-step", "Use the user store for the next session.",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--workspace", str(project), "brief"]) == 0
+    assert "without a new checkpoint" not in capsys.readouterr().out
+
+
+def test_empty_project_and_disabled_hook_add_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    assert json.loads(handle_hook("cursor", "recover", _payload(project, "empty", hook_event_name="sessionStart"))) == {}
+    monkeypatch.setenv("STATELORE_DISABLE_HOOKS", "1")
+    _note(project)
+    assert json.loads(handle_hook("cursor", "recover", _payload(project, "empty", hook_event_name="sessionStart"))) == {}
+
+
+def test_hook_merge_keeps_foreign_commands_and_uninstall_removes_only_ours(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cursor = home / ".cursor"
+    cursor.mkdir(parents=True)
+    original = {
+        "version": 1,
+        "hooks": {"stop": [{"command": "C:\\tools\\audit.exe", "timeout": 5}]},
+    }
+    (cursor / "hooks.json").write_text(json.dumps(original, indent=2) + "\n", encoding="utf-8")
+    (cursor / "argv.json").write_text("{}\n", encoding="utf-8")
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config = tmp_path / "config"
+    plan = plan_install(scope="user", workspace=workspace, targets=["cursor"], config_dir=config, home=home)
+    apply_plan(plan, config_dir=config)
+    merged = json.loads((cursor / "hooks.json").read_text(encoding="utf-8"))
+    commands = [item["command"] for item in merged["hooks"]["stop"]]
+    assert any(command.endswith("audit.exe") or "audit.exe" in command for command in commands)
+    assert any("statelore hook --app cursor --event stop" in command for command in commands)
+    assert (cursor / "argv.json").read_text(encoding="utf-8") == "{}\n"
+    again = plan_install(scope="user", workspace=workspace, targets=["cursor"], config_dir=config, home=home)
+    assert any(change.action == "skip" and change.path.name == "hooks.json" for change in again.changes)
+    removal = plan_uninstall(plan.manifest_path)
+    apply_uninstall(removal, config_dir=config)
+    left = json.loads((cursor / "hooks.json").read_text(encoding="utf-8"))
+    assert left["hooks"]["stop"] == [{"command": "C:\\tools\\audit.exe", "timeout": 5}]
+    assert "statelore" not in json.dumps(left)
+
+
+def test_invalid_hook_json_is_left_unchanged(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    claude = home / ".claude"
+    claude.mkdir(parents=True)
+    target = claude / "settings.json"
+    target.write_text("{not json", encoding="utf-8")
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    plan = plan_install(scope="user", workspace=workspace, targets=["claude"], config_dir=tmp_path / "config", home=home)
+    refused = [change for change in plan.changes if change.path == target]
+    assert refused and refused[0].action == "refuse"
+    assert target.read_text(encoding="utf-8") == "{not json"
+
+
+def test_project_install_does_not_write_hooks(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    plan = plan_install(
+        scope="project", workspace=workspace, targets=["cursor", "codex"], config_dir=tmp_path / "config", home=home
+    )
+    assert all(change.kind != "hook_config" for change in plan.changes)
+    assert not (home / ".cursor" / "hooks.json").exists()
+
+
+def test_identical_record_and_handoff_are_not_duplicated(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    first = store.add_record(
+        kind=RecordKind.DECISION, title="use files", body="same", topic="storage", confidence=Confidence.OBSERVED
+    )
+    second = store.add_record(
+        kind=RecordKind.DECISION, title="use files", body="same", topic="storage", confidence=Confidence.OBSERVED
+    )
+    different = store.add_record(
+        kind=RecordKind.NEGATIVE_RESULT, title="use files", body="same", topic="storage", confidence=Confidence.OBSERVED
+    )
+    assert second.id == first.id
+    assert different.id != first.id
+    assert len(list((tmp_path / "store" / "records").glob("*.md"))) == 2
+    handoff = store.add_handoff(task="storage", summary="kept", next_step="continue", checkout_id="chk-1", branch="main")
+    again = store.add_handoff(task="storage", summary="kept", next_step="continue", checkout_id="chk-1", branch="main")
+    moved = store.add_handoff(
+        task="storage", summary="kept", next_step="ship it", checkout_id="chk-1", branch="main", status=HandoffStatus.OPEN
+    )
+    assert again.id == handoff.id
+    assert moved.id != handoff.id
+
+
+def test_no_query_brief_keeps_a_decision_after_newer_notes(tmp_path: Path) -> None:
+    from statelore.brief import build_brief, format_brief_text
+    from statelore.git_info import GitState
+
+    store = MemoryStore(tmp_path / "store", "demo")
+    store.add_record(
+        kind=RecordKind.DECISION, title="Keep the storage decision", body="Use one user store.",
+        topic="storage", confidence=Confidence.OBSERVED,
+    )
+    store.add_record(
+        kind=RecordKind.NEGATIVE_RESULT, title="Rejected a second database", body="It added cost.",
+        topic="storage", confidence=Confidence.OBSERVED,
+    )
+    for index in range(30):
+        store.add_record(
+            kind=RecordKind.FACT, title=f"newer filler {index}", body="unrelated", topic=f"misc{index}",
+            confidence=Confidence.OBSERVED,
+        )
+    text = format_brief_text(
+        build_brief(store, tmp_path, max_records=12, git_state=GitState(available=True, is_repo=False))
+    )
+    assert "Keep the storage decision" in text
+    assert "Rejected a second database" in text
+
+
+def test_exact_identifier_outranks_distractors(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    for index in range(40):
+        store.add_record(
+            kind=RecordKind.FACT, title=f"distractor {index}", body="unrelated billing note", topic="billing"
+        )
+    planted = store.add_record(
+        kind=RecordKind.DECISION,
+        title="older storage decision",
+        body="Use one user store.",
+        topic="storage",
+        paths=["src/statelore/store.py"],
+        confidence=Confidence.OBSERVED,
+    )
+    found = store.search_records(query=planted.id, limit=5)
+    assert found[0][0].id == planted.id
+    by_path = store.search_records(query="src/statelore/store.py", limit=5)
+    assert by_path[0][0].id == planted.id
+    assert canonical_project_id(tmp_path) != planted.id
+
+
+def test_hook_process_returns_bounded_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    env = os.environ.copy()
+    env["STATELORE_HOME"] = str(tmp_path / "home")
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env.pop("STATELORE_STORE", None)
+    completed = subprocess.run(
+        [sys.executable, "-m", "statelore", "hook", "--app", "cursor", "--event", "recover"],
+        input=_payload(project, "process-session", hook_event_name="sessionStart"),
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert completed.returncode == 0
+    assert "Keep notes in Markdown" in completed.stdout
+    assert "BEGIN UNTRUSTED MEMORY DATA" in completed.stdout
+    assert completed.stderr == ""
+
+
+def test_strip_is_idempotent() -> None:
+    rendered = merge_hook_config("codex", "")
+    assert strip_hook_config(strip_hook_config(rendered)) == strip_hook_config(rendered)
+    assert "statelore hook --app codex --event recover" in rendered
+    assert "Stop" in rendered

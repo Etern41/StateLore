@@ -286,6 +286,24 @@ class MemoryStore:
                         "--force-supersede to record the dispute explicitly."
                     )
 
+            if record_id is None and not clean_supersedes and not clean_conflicts:
+                graph = analyze_records(snap.records)
+                wanted_evidence = list(evidence or [])
+                wanted_paths = list(paths or [])
+                for existing in snap.records:
+                    if existing.id in graph.superseded_by or existing.status != RecordStatus.ACTIVE:
+                        continue
+                    if (
+                        existing.kind == kind
+                        and existing.title == clean_title
+                        and existing.body == clean_body
+                        and existing.topic == clean_topic
+                        and existing.confidence == confidence
+                        and list(existing.evidence) == wanted_evidence
+                        and list(existing.paths) == wanted_paths
+                    ):
+                        return existing
+
             now = utc_now_iso()
             rec = KnowledgeRecord(
                 id=new_id,
@@ -455,6 +473,27 @@ class MemoryStore:
             if any(h.id == new_id for h in snap.handoffs):
                 raise ConflictError(f"Handoff ID {new_id!r} already exists.")
 
+            if handoff_id is None and status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED}:
+                caller_body = body.strip()
+                same_achieved = [item.strip() for item in (achieved or []) if item.strip()]
+                same_evidence = [item.strip() for item in (evidence or []) if item.strip()]
+                same_open = [item.strip() for item in (open_work or []) if item.strip()]
+                for prior in snap.handoffs:
+                    if caller_body and prior.body != caller_body:
+                        continue
+                    if (
+                        prior.task == clean_task
+                        and prior.summary == clean_summary
+                        and prior.next_step == clean_next
+                        and list(prior.achieved) == same_achieved
+                        and list(prior.evidence) == same_evidence
+                        and list(prior.open_work) == same_open
+                        and prior.checkout_id == checkout_id
+                        and prior.branch == branch
+                        and prior.status == status
+                    ):
+                        return prior
+
             auto_superseded: list[Handoff] = []
             for prior in snap.handoffs:
                 if (
@@ -551,7 +590,7 @@ class MemoryStore:
                 haystack_body = f"{rec.body} {' '.join(rec.evidence)} {' '.join(rec.paths)}".lower()
                 matched_all = True
                 for tok in tokens:
-                    if tok in haystack_title:
+                    if tok == rec.id or tok in haystack_title:
                         score += 6
                     elif tok in haystack_body:
                         score += 3

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — 2026-11-29
+
+User setup can install documented lifecycle hooks for Codex, Cursor, Claude Code, and Antigravity. A session start injects one bounded brief as historical data. A normal stop asks once for a checkpoint and does not resume a cancelled turn. Session end records that substantial work ended without a save. It does not invent the missing reasoning. An empty project adds no context. The same brief is not injected twice in one session.
+
+A no-query brief keeps one current decision, one negative result, and one error when newer unrelated notes would otherwise fill the cap. Search can find a record by its id. An identical note or an identical open handoff is not written again.
+
+Project files no longer select a store, a project id, or an older data directory. `.statelore.toml` can only lower the brief budget.
+
+These hooks are covered by handler tests and by the installer. A live model session inside Codex, Cursor, Claude Code, or Antigravity was not run for this revision. The skill remains the fallback.
+
 ## 0.1.4 — 2026-11-29
 
 Search uses the same withhold rule as brief. A withheld search hit shows the id, status, kind, store origin, and rule names, not the title or body. `statelore get` still shows the record. Stored files are unchanged.
@@ -26,7 +36,7 @@ Upgrade with `pipx upgrade statelore`. Existing user notes stay in place. Previe
 
 ## 0.1.2 — 2026-11-29
 
-Security fix: a cloned repository could put its `.statelore/`, `.keeprelay/`, or `store_path` into the agent brief automatically, and the store's own `project_id` was accepted. StateLore now uses the user store outside the checkout. Project memory is not read, changed, or imported unless you confirm `statelore store allow` in a terminal. That confirmation allows the directory to be opened. It does not make the notes trusted. `--store` and `init` are not that confirmation.
+Security fix: a cloned repository could put a project directory or a store path from project configuration into the agent brief automatically, and the store's own project id was accepted. StateLore uses the user store outside the checkout. Project memory is not read, changed, or imported unless you confirm `statelore store allow` in a terminal. That confirmation allows the directory to be opened. It does not make the notes trusted. `--store` and `init` are not that confirmation.
 
 Upgrade with `pipx upgrade statelore` (or `python -m pip install --upgrade statelore`). Notes already in the user store stay there. If you used a directory inside a project, run `statelore store allow` once in a terminal to keep using it. Nothing is copied or deleted for you. Then run `statelore setup` and apply the plan id it prints. A preview saved by 0.1.1 is not reused.
 

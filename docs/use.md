@@ -2,6 +2,8 @@
 
 Run commands from the project directory, or pass `--workspace`. Add `--format json` when another program will read the result.
 
+After a user-level setup, supported agents can recover a brief and ask for one checkpoint without these commands. The commands remain the fallback, and they are what a checkpoint actually writes. Closing a session does not save reasoning that was never written.
+
 ## Records
 
 ```bash
