@@ -4,7 +4,9 @@ StateLore stores notes that later agents will read. Treat a vulnerability in pat
 
 ## Reporting
 
-This repository is not a public release yet, and it does not have a dedicated security contact address. Report a vulnerability privately to the project owner. Do not open a public issue, pull request, or chat that includes exploit details, secret samples, or private memory contents.
+Report a vulnerability through GitHub private security advisories: https://github.com/Etern41/StateLore/security/advisories/new
+
+Do not open a public issue, pull request, or chat that includes exploit details, secret samples, or private memory contents.
 
 Please include the version (`statelore --version`), the operating system, and a synthetic reproduction. Do not send real credentials, personal notes, or data from unrelated projects.
 
@@ -24,4 +26,4 @@ Please include the version (`statelore --version`), the operating system, and a 
 
 ## Supported versions
 
-Only the 0.1.x line exists. It has not been published to a package index. There is no automatic update channel.
+The supported line is 0.1.x. There is no automatic update channel. Install or upgrade only by an explicit package install.

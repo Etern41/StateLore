@@ -2,22 +2,24 @@
 
 This page separates what was executed from what is only implemented.
 
-## Executed here
+## Executed for 0.1.1 before its tag
 
-- Linux, CPython 3.12, for 0.1.0 (24 tests, ruff, mypy, package build, and `twine check`).
-- Windows, CPython 3.12: `ruff`, strict `mypy`, and `pytest`. Creating a symlink failed with WinError 1314, so the two assertions that require a symlink did not run. The rest of those tests did. The eight-writer lock test passed.
-- WSL, CPython 3.12: the test suite, including symlink cases, with the tool's home and store pointed at a temporary directory.
+- Windows, CPython 3.12: `ruff`, strict `mypy`, and `pytest`. Creating a symlink failed with WinError 1314, so the two assertions that require a symlink did not run. The rest of those tests did.
+- WSL, CPython 3.12: the same suite, including symlink cases, with the tool's home and store pointed at a temporary directory.
+
+## Executed for 0.1.0
+
+- GitHub Actions run on commit `a389693`: Ubuntu with CPython 3.11, 3.12, and 3.13; Windows with 3.12; macOS with 3.12. All of those jobs passed.
+- WSL, CPython 3.12, on the 0.1.0 tree: tests, ruff, mypy, package build, and `twine check`.
 - Git operations against temporary repositories created by the tests: branches, amend, and a linked worktree.
 - Non-Git directories, including the synthetic demo.
 - Isolated stand-in home and project directories for Codex, Cursor, Claude, and Antigravity file placement. Settings files placed beside those directories were unchanged. No product process loaded the skill.
 
-## Implemented and not executed on that platform
+## Not a completed check
 
-- macOS path locations (`Library/Application Support`, `Library/Caches`). No Mac ran the suite.
-- Python 3.11 and 3.13. The package requires `>=3.11` and typechecks as 3.11. Only 3.12 executed the tests.
-- The GitHub Actions matrix. A local Windows or WSL run is not that matrix.
-
-The GitHub Actions workflow is set up to run Ubuntu (3.11, 3.12, 3.13), Windows (3.12), and macOS (3.12). Those jobs have not run. A later green run is what would qualify those platforms. Until then, do not describe them as tested.
+- No Mac was used outside GitHub-hosted macOS. The 0.1.0 macOS job passed; that does not prove every macOS release.
+- The 0.1.1 commit is covered by the same workflow. A green run of that commit is the confirmation for that revision. This file cannot record a run that has not finished.
+- Python 3.11 and 3.13 were executed in the 0.1.0 Ubuntu jobs, not in the local 0.1.1 run.
 
 ## Agent adapters
 

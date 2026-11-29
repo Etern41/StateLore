@@ -1,6 +1,6 @@
 # Project state
 
-Status date: 29 November 2026. Version 0.1.0. First public release.
+Status date: 29 November 2026. Version 0.1.1.
 
 ## Decisions
 
@@ -14,7 +14,7 @@ Status date: 29 November 2026. Version 0.1.0. First public release.
 
 ## What this release does not claim
 
-- macOS and the GitHub Actions matrix are configured. Treat them as confirmed only after a green run of `.github/workflows/ci.yml`.
+- Release 0.1.0 passed `.github/workflows/ci.yml` on Ubuntu 3.11, 3.12, and 3.13, Windows 3.12, and macOS 3.12. Confirm a later revision only after that workflow passes on its own commit.
 - No live session inside Codex, Cursor, Claude Code, or Antigravity was used as evidence. The installer follows public layout documents.
 - `verified` is the writer's claim, not a signature.
 - There is no measured token-savings number. The brief budget is a cap.

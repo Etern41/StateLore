@@ -42,7 +42,7 @@ StateLore assumes the person running the CLI can read and write their own files.
 
 Runtime dependencies: none. Development and release tools are installed only when you ask for them.
 
-The release workflow, when the owner chooses to use it, pins actions to full commit SHAs, requests `contents: read` plus the token and attestation permissions the attest action documents, attests the built distributions, and publishes through PyPI Trusted Publishing. It does not run on pull requests. It has not been executed. See `.github/workflows/release.yml`.
+The release workflow pins actions to full commit SHAs, requests `contents: read` plus the token and attestation permissions the attest action documents, attests the built distributions, and publishes through PyPI Trusted Publishing. It runs only on a version tag. It does not run on pull requests or manual dispatch. On tag v0.1.0 the build and attestation succeeded; PyPI did not accept the publish. See `.github/workflows/release.yml`.
 
 Do not add an auto-update. A newer version should be an explicit install of a checkout or, later, a package the owner published on purpose.
 

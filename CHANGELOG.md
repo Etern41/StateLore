@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 — 2026-11-29
+
+- Existing files and directories keep their permissions when StateLore writes. New private files are still created with a private mode.
+- `setup` and `install` save the preview. `--yes` applies that saved plan and stops if a file changed after it was shown, or if the plan belongs to another StateLore version or install root.
+- `setup` installs once for the user. Later projects use the same skill. `install --scope project` remains available.
+
 ## 0.1.0 — 2026-11-29
 
 First public release.

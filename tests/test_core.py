@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import threading
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from statelore.errors import ConflictError, MalformedRecordError, NotFoundError,
 from statelore.frontmatter import dump_document, parse_document
 from statelore.graph import analyze_records
 from statelore.model import Confidence, KnowledgeRecord, RecordKind, RecordStatus, utc_now_iso
-from statelore.safe_fs import atomic_write_text, iter_safe_files, scan_store_anomalies
+from statelore.safe_fs import atomic_write_text, iter_safe_files, safe_mkdir, scan_store_anomalies
 from statelore.security import scan_for_injection_indicators, scan_for_secrets, wrap_untrusted_memory
 from statelore.store import MemoryStore
 from tests.conftest import try_symlink
@@ -207,6 +209,36 @@ def test_search_is_selective_and_atomic_write_stays_inside_root(tmp_path: Path) 
     with pytest.raises(SecurityError):
         atomic_write_text(tmp_path / "store", tmp_path / "store" / ".." / "escape.md", "x")
     assert iter_safe_files(store.root, store.records_dir)
+
+
+def test_existing_permissions_and_newlines_are_preserved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import statelore.safe_fs as fs
+
+    requested: list[int] = []
+    real_chmod = os.chmod
+
+    def spy(path: os.PathLike[str] | str, mode: int) -> None:
+        requested.append(mode)
+        try:
+            real_chmod(path, mode)
+        except OSError:
+            return
+
+    monkeypatch.setattr(fs.os, "name", "posix")
+    monkeypatch.setattr(fs.os, "chmod", spy)
+    existing = tmp_path / "kept"
+    existing.mkdir()
+    requested.clear()
+    safe_mkdir(tmp_path, existing)
+    assert requested == []
+
+    target = tmp_path / "AGENTS.md"
+    target.write_bytes(b"Keep this paragraph.\r\n")
+    before = stat.S_IMODE(target.stat().st_mode)
+    requested.clear()
+    atomic_write_text(tmp_path, target, "Keep this paragraph.\r\nStill mine.\r\n")
+    assert target.read_bytes() == b"Keep this paragraph.\r\nStill mine.\r\n"
+    assert requested == [before]
 
 
 def test_reserved_and_traversal_ids_rejected(tmp_path: Path) -> None:

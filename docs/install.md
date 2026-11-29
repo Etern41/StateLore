@@ -2,10 +2,18 @@
 
 Install places a skill and a short instruction block so an agent can find StateLore. It does not move memory, and it does not change MCP servers, model settings, permissions, or editor settings outside the files in the plan.
 
-Preview is the default. Nothing is written until you pass `--yes`.
+The usual install is once per user:
 
 ```bash
-statelore detect
+statelore setup
+statelore setup --yes
+```
+
+The first command saves a plan for this StateLore version. `--yes` applies that plan and does not build a new one. If a listed file changed after the preview, or the package was upgraded, nothing from the old plan is written. The plan file lives in the StateLore config directory and should be readable only by you.
+
+Project scope remains available when one checkout should carry its own skill:
+
+```bash
 statelore install --scope project --targets generic,cursor
 statelore install --scope project --targets generic,cursor --yes
 ```

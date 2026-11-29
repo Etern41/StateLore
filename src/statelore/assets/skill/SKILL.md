@@ -4,7 +4,7 @@ description: Keep local project memory across AI agents and sessions. Use automa
 license: Apache-2.0
 compatibility: Requires Python 3.11+ and the statelore CLI on PATH (or python -m statelore). Works offline; Git is optional.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
   spec: "agentskills.io/v1"
 ---
 

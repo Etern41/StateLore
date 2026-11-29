@@ -17,18 +17,21 @@ from typing import Any
 from statelore import __version__
 from statelore.brief import DEFAULT_BUDGET_CHARS, brief_json_document, build_brief, format_brief_text
 from statelore.check import format_check_text, run_check
-from statelore.errors import StateLoreError, UsageError
+from statelore.errors import ConflictError, StateLoreError, UsageError
 from statelore.git_info import GitState, inspect_git
 from statelore.installer import (
     apply_plan,
     apply_uninstall,
     detect_environment,
     doctor_report,
+    load_pending_plan,
     manifest_path_for,
     parse_targets,
+    pending_plan_path,
     plan_install,
     plan_uninstall,
     rollback_install,
+    save_pending_plan,
 )
 from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.outline import format_outline_text, outline_file
@@ -164,7 +167,7 @@ def _build_parser() -> argparse.ArgumentParser:
     detect_p = sub.add_parser("detect", help="Show the OS, Git, and agent integrations that appear to be present.")
     detect_p.set_defaults(func=cmd_detect)
 
-    setup_p = sub.add_parser("setup", help="Detect this project and install StateLore for the agents found here.")
+    setup_p = sub.add_parser("setup", help="Install StateLore once for the agents on this machine.")
     setup_p.add_argument("--yes", action="store_true", help="Apply the preview. Without this flag, nothing is written.")
     setup_p.add_argument("--dry-run", action="store_true")
     setup_p.set_defaults(func=cmd_setup)
@@ -471,8 +474,8 @@ def _plan_payload(plan: Any) -> dict[str, Any]:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
-    """One project install using the agents detected in this checkout."""
-    args.scope = "project"
+    """Install once for this user. Project install remains available separately."""
+    args.scope = "user"
     args.targets = "auto"
     args.force = False
     return cmd_install(args)
@@ -481,23 +484,43 @@ def cmd_setup(args: argparse.Namespace) -> int:
 def cmd_install(args: argparse.Namespace) -> int:
     ctx = _context(args)
     detected = detect_environment(ctx.project_root)
-    targets = parse_targets(args.targets, detected)
-    plan = plan_install(
-        scope=args.scope,
-        workspace=ctx.project_root if args.scope == "project" else None,
-        targets=targets,
-        store_hint=install_store_hint(ctx.project_root, ctx.store.root),
-        force=args.force,
-    )
-    text = format_plan(plan)
+    scope = args.scope
+    workspace = ctx.project_root if scope == "project" else None
+    cfg = get_config_dir()
     if args.dry_run or not args.yes:
-        hint = "" if args.dry_run else "\nNo files were changed. Re-run with --yes to apply this plan."
-        _emit(args, text + hint, {**_plan_payload(plan), "applied": False})
-        if plan.refused and args.yes:
-            return 7
+        targets = parse_targets(args.targets, detected)
+        plan = plan_install(
+            scope=scope,
+            workspace=workspace,
+            targets=targets,
+            store_hint=install_store_hint(ctx.project_root, ctx.store.root),
+            force=args.force,
+        )
+        saved = None if args.dry_run else save_pending_plan(plan, cfg)
+        hint = "" if args.dry_run else "\nNo files were changed. Re-run with --yes to apply this saved plan."
+        payload = {**_plan_payload(plan), "applied": False}
+        if saved is not None:
+            payload["saved_plan"] = str(saved)
+        _emit(args, format_plan(plan) + hint, payload)
         return 0
-    manifest = apply_plan(plan, config_dir=get_config_dir())
-    _emit(args, text + f"\nInstalled. Manifest: {plan.manifest_path}", {"applied": True, "manifest": manifest})
+    saved_plan = load_pending_plan(scope, workspace, cfg)
+    if saved_plan is None:
+        raise UsageError("No saved plan. Run the same command without --yes, review it, then re-run with --yes.")
+    plan = saved_plan
+    if args.targets != "auto" and parse_targets(args.targets, detected) != plan.targets:
+        raise UsageError("The saved plan does not match these targets. Run the preview again.")
+    if plan.refused:
+        details = "; ".join(f"{item.path.name}: {item.reason}" for item in plan.refused)
+        raise ConflictError(f"The saved plan was refused. {details}")
+    manifest = apply_plan(plan, config_dir=cfg)
+    saved_path = pending_plan_path(scope, workspace, cfg)
+    if saved_path.exists() and not saved_path.is_symlink():
+        saved_path.unlink()
+    _emit(
+        args,
+        format_plan(plan) + f"\nInstalled. Manifest: {plan.manifest_path}",
+        {"applied": True, "manifest": manifest},
+    )
     return 0
 
 

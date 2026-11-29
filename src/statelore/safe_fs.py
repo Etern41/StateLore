@@ -102,12 +102,28 @@ def ensure_within_root(root: Path, target: Path, *, allow_missing: bool = True) 
 
 
 def safe_mkdir(root: Path, directory: Path, *, mode: int = 0o700) -> Path:
-    """Safely create ``directory`` inside ``root`` without following symlinks."""
+    """Safely create ``directory`` inside ``root`` without following symlinks.
+
+    Existing directories keep their permissions. Only directories created by
+    this call are given ``mode`` on POSIX.
+    """
     safe_dir = ensure_within_root(root, directory, allow_missing=True)
+    created: list[Path] = []
+    current = safe_dir
+    while not current.exists():
+        created.append(current)
+        if current == root.resolve():
+            break
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
     safe_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
-        with suppress(OSError):
-            os.chmod(safe_dir, mode)
+        for path in created:
+            if path.is_dir() and not _is_reparse_or_symlink(path):
+                with suppress(OSError):
+                    os.chmod(path, mode)
     check_no_symlinks_under(root.resolve(), safe_dir)
     return safe_dir
 
@@ -208,6 +224,9 @@ def atomic_write_text(
         raise SecurityError(f"Refusing to overwrite symlink/reparse point: {safe_path}")
 
     data = content.encode("utf-8")
+    preserved_mode: int | None = None
+    if safe_path.exists() and safe_path.is_file():
+        preserved_mode = stat.S_IMODE(safe_path.stat().st_mode)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -221,8 +240,10 @@ def atomic_write_text(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if os.name == "posix":
-            with suppress(OSError):
+        with suppress(OSError):
+            if preserved_mode is not None:
+                os.chmod(tmp_path, preserved_mode)
+            elif os.name == "posix":
                 os.chmod(tmp_path, mode)
         os.replace(str(tmp_path), str(safe_path))
         tmp_path = None

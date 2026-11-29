@@ -380,6 +380,39 @@ def test_marker_outside_home_does_not_use_an_ancestor(tmp_path: Path, monkeypatc
     assert paths.find_project_marker_root(start) is None
 
 
+def test_setup_yes_applies_only_the_saved_user_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    other = tmp_path / "other-project"
+    home.mkdir()
+    project.mkdir()
+    other.mkdir()
+    (home / ".codex").mkdir()
+    (home / ".cursor").mkdir()
+    monkeypatch.setenv("STATELORE_HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    assert main(["--workspace", str(project), "setup"]) == 0
+    skill = home / ".agents" / "skills" / "statelore" / "SKILL.md"
+    assert not skill.exists()
+    assert not (project / ".agents").exists()
+    skill.parent.mkdir(parents=True)
+    skill.write_text("keep mine\n", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["--workspace", str(project), "setup", "--yes"]) != 0
+    captured = capsys.readouterr()
+    assert "changed after the install plan" in captured.err
+    assert skill.read_text(encoding="utf-8") == "keep mine\n"
+    skill.unlink()
+    assert main(["--workspace", str(other), "setup", "--yes"]) == 0
+    assert skill.is_file()
+    assert not (other / ".agents").exists()
+    text = (home / ".codex" / "AGENTS.md").read_text(encoding="utf-8")
+    assert "statelore:begin" in text
+    assert str(home) not in text
+
+
 def test_package_source_has_no_network_client() -> None:
     import ast
 

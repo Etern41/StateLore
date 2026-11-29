@@ -448,6 +448,101 @@ def _require_plan_snapshot(allowed: Path, change: PlannedChange) -> None:
         )
 
 
+def pending_plan_path(scope: str, workspace: Path | None, config_dir: Path) -> Path:
+    """Return the path of the plan the user last previewed for this scope."""
+    plans = config_dir / "plans"
+    if scope == "user":
+        return plans / "user-setup.json"
+    if workspace is None:
+        raise UsageError("Project plan requires a workspace path.")
+    key = short_hash(str(workspace.resolve()), 16)
+    return plans / f"project-{key}-setup.json"
+
+
+def save_pending_plan(plan: InstallPlan, config_dir: Path) -> Path:
+    """Persist a preview so a later ``--yes`` cannot invent a different plan."""
+    path = pending_plan_path(plan.scope, plan.workspace, config_dir)
+    payload = {
+        "schema_version": MANIFEST_VERSION,
+        "product_version": __version__,
+        "operation": plan.operation,
+        "scope": plan.scope,
+        "targets": plan.targets,
+        "workspace": str(plan.workspace) if plan.workspace else None,
+        "manifest_path": str(plan.manifest_path),
+        "allowed_root": str(plan.allowed_root),
+        "notes": plan.notes,
+        "changes": [
+            {
+                "path": str(change.path),
+                "kind": change.kind,
+                "action": change.action,
+                "reason": change.reason,
+                "content": change.content,
+                "previous_sha256": change.previous_sha256,
+                "recorded_action": change.recorded_action,
+            }
+            for change in plan.changes
+        ],
+    }
+    atomic_write_text(config_dir, path, json.dumps(payload, indent=2) + "\n")
+    return path
+
+
+def load_pending_plan(scope: str, workspace: Path | None, config_dir: Path) -> InstallPlan | None:
+    """Load the preview saved for this scope, or return None when there is none."""
+    path = pending_plan_path(scope, workspace, config_dir)
+    if not path.exists() or path.is_symlink():
+        return None
+    try:
+        payload = json.loads(safe_read_text(config_dir, path, max_bytes=_MAX_INSTRUCTION_BYTES))
+    except (SecurityError, StoreError, json.JSONDecodeError) as exc:
+        raise UsageError(f"Saved plan is unreadable: {exc}") from exc
+    if not isinstance(payload, dict) or payload.get("operation") != "install":
+        raise UsageError("Saved plan is not an install plan. Run the preview again.")
+    if payload.get("product_version") != __version__:
+        raise UsageError("Saved plan was made by a different StateLore version. Run the preview again.")
+    if payload.get("scope") != scope:
+        raise UsageError("Saved plan is for a different scope. Run the preview again.")
+    raw_workspace = payload.get("workspace")
+    plan_workspace = Path(raw_workspace) if isinstance(raw_workspace, str) and raw_workspace else None
+    if scope == "project" and (plan_workspace is None or workspace is None or plan_workspace.resolve() != workspace.resolve()):
+        raise UsageError("Saved plan is for a different project. Run the preview again.")
+    changes = []
+    for item in payload.get("changes", []):
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            continue
+        changes.append(
+            PlannedChange(
+                Path(item["path"]),
+                str(item.get("kind", "skill_file")),
+                str(item.get("action", "refuse")),
+                str(item.get("reason", "")),
+                item.get("content") if isinstance(item.get("content"), str) else None,
+                item.get("previous_sha256") if isinstance(item.get("previous_sha256"), str) else None,
+                item.get("recorded_action") if isinstance(item.get("recorded_action"), str) else None,
+            )
+        )
+    raw_root = payload.get("allowed_root")
+    allowed = Path(raw_root) if isinstance(raw_root, str) and raw_root else (workspace or Path.home())
+    expected_root = workspace.resolve() if scope == "project" and workspace is not None else Path.home().resolve()
+    if allowed.resolve() != expected_root:
+        raise UsageError("Saved plan does not match this install root. Run the preview again.")
+    manifest_raw = payload.get("manifest_path")
+    manifest = Path(manifest_raw) if isinstance(manifest_raw, str) and manifest_raw else manifest_path_for(scope, workspace, config_dir)
+    plan = InstallPlan(
+        "install",
+        scope,
+        [str(item) for item in payload.get("targets", [])],
+        plan_workspace,
+        manifest,
+        allowed_root=allowed,
+        notes=[str(item) for item in payload.get("notes", [])],
+    )
+    plan.changes = changes
+    return plan
+
+
 def apply_plan(
     plan: InstallPlan,
     *,

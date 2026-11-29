@@ -1,10 +1,7 @@
-# Prepared release path. Do not tag, and do not run this, until the owner confirms
-# the name, the Apache-2.0 license, the repository URL, and the PyPI trusted publisher.
-# There is no pull_request trigger and no auto-update.
+# Publishes a tagged release. It does not run on pull requests or branch pushes.
 name: Release
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
@@ -29,7 +26,7 @@ jobs:
           python-version: "3.12"
       - name: Build distributions
         run: |
-          python -m pip install build
+          python -m pip install "build==1.3.0"
           python -m build
       - name: Attest the exact distribution files
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
