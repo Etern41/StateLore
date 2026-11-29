@@ -17,6 +17,7 @@ from pathlib import Path
 from statelore.errors import UsageError
 from statelore.paths import get_cache_dir, slugify
 from statelore.safe_fs import atomic_write_text
+from statelore.security import neutralize_boundary_markers
 
 _HIGHLIGHT_RE = re.compile(
     r"(?i)\b(?:error|failed|failure|traceback|panic|exception|fatal|assert(?:ion)?error)\b"
@@ -166,6 +167,6 @@ def format_run_text(result: RunResult) -> str:
         f"  output:  {result.total_lines} line(s), {result.total_chars} char(s)",
         f"  log:     {result.log_path}",
         "---",
-        *result.digest_lines,
+        *[neutralize_boundary_markers(line) for line in result.digest_lines],
     ]
     return "\n".join(lines)

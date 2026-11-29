@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from statelore.errors import NotFoundError, SecurityError, UsageError
+from statelore.security import neutralize_boundary_markers
 
 MAX_OUTLINE_BYTES = 2 * 1024 * 1024  # 2 MiB
 
@@ -233,7 +234,7 @@ def format_outline_text(result: OutlineResult) -> str:
     for entry in result.entries:
         span = f"L{entry.line}-{entry.end_line}" if entry.end_line is not None else f"L{entry.line}"
         indent = "  " * (entry.depth + 1)
-        rows.append(f"{indent}{span:11s} {entry.signature}")
+        rows.append(f"{indent}{span:11s} {neutralize_boundary_markers(entry.signature)}")
     if result.truncated:
         rows.append("  ... [outline truncated; pass --max-items to inspect more]")
     return "\n".join(rows)

@@ -337,17 +337,13 @@ def resolve_project_store_dir(
 ) -> tuple[str, Path, ProjectConfig]:
     """Resolve ``(project_id, user store, project_config)``.
 
-    The store is the user directory for this checkout. ``--store``, ``init``,
-    ``store_path``, and a project ``.statelore`` directory do not select it.
-    ``project_id`` in ``.statelore.toml`` is not a store selector. The id comes
-    from ``--project-id`` or from the checkout identity.
+    The store is the user directory for this checkout. ``--store``, ``--project-id``,
+    ``init``, ``store_path``, and a project ``.statelore`` directory do not select
+    another project's memory. The id comes from the checkout.
     """
     resolved_root = workspace_root.resolve()
     cfg = load_project_config(resolved_root)
-    if explicit_project_id is not None:
-        project_id = validate_safe_slug(explicit_project_id, field_name="project_id")
-    else:
-        project_id = canonical_project_id(resolved_root, git_common_dir)
-    # Retained so older callers can still pass the flag. It is not permission.
-    _ = (explicit_store, explicit_store_is_exact)
+    project_id = canonical_project_id(resolved_root, git_common_dir)
+    # These arguments do not select a store or grant another project's approval.
+    _ = (explicit_store, explicit_store_is_exact, explicit_project_id)
     return project_id, default_user_store_dir(project_id), cfg

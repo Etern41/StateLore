@@ -227,11 +227,11 @@ def test_cli_handoff_between_two_invocations(tmp_path: Path, monkeypatch: pytest
     workspace.mkdir()
     (workspace / "notes.txt").write_text("synthetic project\n", encoding="utf-8")
     store = tmp_path / "memory"
-    from statelore.paths import get_config_dir
+    from statelore.paths import canonical_project_id, get_config_dir
     from statelore.trust import record_store_approval
 
-    record_store_approval(get_config_dir(), "demo-project", store)
-    common = ["--workspace", str(workspace), "--store", str(store), "--project-id", "demo-project"]
+    record_store_approval(get_config_dir(), canonical_project_id(workspace), store)
+    common = ["--workspace", str(workspace), "--store", str(store)]
     assert main([*common, "init"]) == 0
     assert main([
         *common, "note", "--kind", "decision", "--confidence", "verified", "--topic", "storage",

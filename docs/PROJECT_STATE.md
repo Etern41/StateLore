@@ -1,6 +1,6 @@
 # Project state
 
-Status date: 29 November 2026. Version 0.1.2. The package is published as `statelore` on PyPI and the source is https://github.com/Etern41/StateLore.
+Status date: 29 November 2026. Version 0.1.3. The source is https://github.com/Etern41/StateLore. On that date PyPI had 0.1.2 current and 0.1.1 yanked. 0.1.0 was not on PyPI.
 
 ## Decisions
 
@@ -13,7 +13,7 @@ Status date: 29 November 2026. Version 0.1.2. The package is published as `state
 
 ## What this release does not claim
 
-- Releases 0.1.0 and 0.1.1 passed `.github/workflows/ci.yml` on Ubuntu 3.11, 3.12, and 3.13, Windows 3.12, and macOS 3.12. Confirm 0.1.2 only after that workflow passes on its own commit.
+- Releases 0.1.0, 0.1.1, and 0.1.2 passed `.github/workflows/ci.yml` on Ubuntu 3.11, 3.12, and 3.13, Windows 3.12, and macOS 3.12. Confirm 0.1.3 only after that workflow passes on its own commit.
 - The user store is outside the checkout. A project directory is not memory until the owner confirms `statelore store allow`.
 - No live session inside Codex, Cursor, Claude Code, or Antigravity was used as evidence. The installer follows public layout documents.
 - `verified` is the writer's claim, not a signature.

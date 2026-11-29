@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 — 2026-11-29
+
+Timestamps that affect which note or handoff is selected are compared as instants, including offsets and older ISO forms. A stamp far ahead of the clock no longer sorts first. `statelore check` reports `future_timestamp` and does not rewrite the file.
+
+Routine examples and generated instructions use `observed`. `verified` remains the writer's assessment of inspectable evidence. Marking a note `verified` by mistake can block a later lower-confidence correction.
+
+Briefs say whether the selected store is `user` or `approved`. An approved directory replaces the user store for that checkout. The notes are not merged, and their confidence is not changed. `statelore store disconnect` forgets the approval and deletes nothing. `--project-id` cannot open another project's memory. A write to an unauthorized `--store` is refused instead of being redirected.
+
+Rendered briefs, search results, and `get` output neutralize boundary-marker lookalikes, including compatibility forms and invisible characters, without rewriting ordinary text. A record or handoff that matches a narrow injection or marker-spoofing check is omitted from the automatic brief and named by id. `statelore get` and `statelore search` still return it. Stored files, confidence, and exports are unchanged. This is defense in depth, not a guarantee against prompt injection.
+
+The package build requires setuptools 77 or newer so the SPDX license expression is accepted. The development classifier is Alpha.
+
+Upgrade with `pipx upgrade statelore`. Existing user notes stay in place. Preview install again after the upgrade.
+
 ## 0.1.2 — 2026-11-29
 
 Security fix: a cloned repository could put its `.statelore/`, `.keeprelay/`, or `store_path` into the agent brief automatically, and the store's own `project_id` was accepted. StateLore now uses the user store outside the checkout. Project memory is not read, changed, or imported unless you confirm `statelore store allow` in a terminal. That confirmation allows the directory to be opened. It does not make the notes trusted. `--store` and `init` are not that confirmation.

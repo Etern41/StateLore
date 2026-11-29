@@ -15,9 +15,16 @@ from statelore.model import (
     HandoffStatus,
     KnowledgeRecord,
     RecordKind,
+    chronological_rank,
+    timestamp_is_future,
 )
 from statelore.paths import compute_checkout_id, validate_safe_slug
-from statelore.security import scan_for_injection_indicators, wrap_untrusted_memory
+from statelore.security import (
+    neutralize_rendered,
+    scan_for_injection_indicators,
+    withhold_rules,
+    wrap_untrusted_memory,
+)
 from statelore.store import LoadError, MemoryStore
 
 DEFAULT_BUDGET_CHARS = 6000
@@ -58,6 +65,8 @@ class BriefResult:
     budget_chars: int = DEFAULT_BUDGET_CHARS
     truncated: bool = False
     store_notice: str | None = None
+    store_origin: str = "user"
+    withheld: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize brief to JSON-compatible dictionary."""
@@ -116,6 +125,8 @@ class BriefResult:
             "stale_path_warnings": list(self.stale_path_warnings),
             "budget_chars": self.budget_chars,
             "truncated": self.truncated,
+            "store_origin": self.store_origin,
+            "withheld": list(self.withheld),
         }
 
 
@@ -131,7 +142,7 @@ def _select_handoff(
     # A newer handoff may already name its predecessor before that file is updated.
     covered = {item_id for handoff in active for item_id in handoff.supersedes}
     active = [handoff for handoff in active if handoff.id not in covered]
-    active.sort(key=lambda h: (h.updated_at, h.id), reverse=True)
+    active.sort(key=lambda h: (chronological_rank(h.updated_at), h.id), reverse=True)
 
     if not active:
         return "none", None, None, []
@@ -181,6 +192,38 @@ def _select_handoff(
     return "other_scope_only", None, None, active[:6]
 
 
+def _record_scan_text(record: KnowledgeRecord) -> str:
+    return "\n".join(
+        [
+            record.title,
+            record.body,
+            record.topic or "",
+            record.source or "",
+            *record.evidence,
+            *record.tags,
+            *record.paths,
+        ]
+    )
+
+
+def _handoff_scan_text(handoff: Handoff) -> str:
+    return "\n".join(
+        [
+            handoff.summary,
+            handoff.next_step,
+            handoff.body,
+            *handoff.achieved,
+            *handoff.evidence,
+            *handoff.open_work,
+            *handoff.risks,
+        ]
+    )
+
+
+def _withheld_label(kind: str, item_id: str, rules: list[str]) -> str:
+    return f"{kind} {item_id} withheld: {', '.join(rules)}"
+
+
 def _check_referenced_paths(workspace_root: Path, paths: list[str], label: str) -> list[str]:
     warnings: list[str] = []
     root = workspace_root.resolve()
@@ -221,7 +264,7 @@ def build_brief(
     # Prioritize active records deterministically
     query_tokens = [tok.lower() for tok in (query or "").split() if tok.strip()]
 
-    def record_score(rec: KnowledgeRecord) -> tuple[int, int, int, str, str]:
+    def record_score(rec: KnowledgeRecord) -> tuple[int, int, int, float, str]:
         q_hits = 0
         if query_tokens:
             hay = f"{rec.title} {rec.topic or ''} {' '.join(rec.tags)} {rec.body}".lower()
@@ -231,7 +274,7 @@ def build_brief(
             q_hits,
             CONFIDENCE_RANK[rec.confidence],
             _KIND_PRIORITY.get(rec.kind, 1) + branch_bonus,
-            rec.updated_at,
+            chronological_rank(rec.updated_at),
             rec.id,
         )
 
@@ -240,32 +283,90 @@ def build_brief(
         filtered = [r for r in ranked if record_score(r)[0] > 0]
         ranked = filtered
 
-    selected = ranked[: max(0, max_records)]
-    omitted = max(0, len(ranked) - len(selected))
+    withheld: list[str] = []
+    visible: list[KnowledgeRecord] = []
+    hidden_count = 0
+    for record in ranked:
+        rules = withhold_rules(_record_scan_text(record))
+        if rules:
+            if len(withheld) < 8:
+                withheld.append(_withheld_label("record", record.id, rules))
+            else:
+                hidden_count += 1
+            continue
+        if len(visible) < max(0, max_records):
+            visible.append(record)
+    if hidden_count:
+        withheld.append(f"{hidden_count} more records withheld")
+    omitted = max(0, sum(1 for record in ranked if not withhold_rules(_record_scan_text(record))) - len(visible))
 
-    advisories: list[str] = []
+    advisories: list[str] = list(withheld)
     stale_paths: list[str] = []
+    seen_future: set[str] = set()
+    for record in snap.records:
+        if record.id in seen_future:
+            continue
+        for field_name, stamp in (("created_at", record.created_at), ("updated_at", record.updated_at)):
+            if timestamp_is_future(stamp):
+                advisories.append(f"record {record.id} future_timestamp: {field_name}")
+                seen_future.add(record.id)
+                break
+    for handoff in snap.handoffs:
+        for field_name, stamp in (("created_at", handoff.created_at), ("updated_at", handoff.updated_at)):
+            if timestamp_is_future(stamp):
+                advisories.append(f"handoff {handoff.id} future_timestamp: {field_name}")
+                break
 
     if matched_ho is not None:
-        ho_text = "\n".join(
-            [
-                matched_ho.summary,
-                matched_ho.next_step,
-                matched_ho.body,
-                *matched_ho.achieved,
-                *matched_ho.open_work,
-                *matched_ho.risks,
-            ]
-        )
-        for hit in scan_for_injection_indicators(ho_text):
-            advisories.append(f"Handoff {matched_ho.id}: advisory {hit.rule} — {hit.description}")
-        stale_paths.extend(_check_referenced_paths(resolved_ws, matched_ho.paths, f"Handoff {matched_ho.id}"))
+        handoff_rules = withhold_rules(_handoff_scan_text(matched_ho))
+        if handoff_rules:
+            withheld.append(_withheld_label("handoff", matched_ho.id, handoff_rules))
+            advisories.append(_withheld_label("handoff", matched_ho.id, handoff_rules))
+            matched_ho = None
+            ho_anc = None
+            ho_status = "withheld"
+        else:
+            for hit in scan_for_injection_indicators(_handoff_scan_text(matched_ho)):
+                advisories.append(f"handoff {matched_ho.id}: advisory {hit.rule}")
+            stale_paths.extend(_check_referenced_paths(resolved_ws, matched_ho.paths, f"handoff {matched_ho.id}"))
 
-    for rec in selected:
-        rec_text = f"{rec.title}\n{rec.body}\n" + "\n".join(rec.evidence)
-        for hit in scan_for_injection_indicators(rec_text):
-            advisories.append(f"Record {rec.id}: advisory {hit.rule} — {hit.description}")
-        stale_paths.extend(_check_referenced_paths(resolved_ws, rec.paths, f"Record {rec.id}"))
+    safe_candidates: list[Handoff] = []
+    for candidate in candidates:
+        candidate_rules = withhold_rules(_handoff_scan_text(candidate))
+        if candidate_rules:
+            label = _withheld_label("handoff", candidate.id, candidate_rules)
+            if label not in withheld:
+                withheld.append(label)
+            if label not in advisories:
+                advisories.append(label)
+            continue
+        safe_candidates.append(candidate)
+
+    for rec in visible:
+        for hit in scan_for_injection_indicators(_record_scan_text(rec)):
+            advisories.append(f"record {rec.id}: advisory {hit.rule}")
+        stale_paths.extend(_check_referenced_paths(resolved_ws, rec.paths, f"record {rec.id}"))
+
+    safe_conflicts = []
+    for conflict in graph.conflicts:
+        rules = withhold_rules(f"{conflict.detail}\n{conflict.topic or ''}")
+        if rules:
+            safe_conflicts.append(
+                ConflictNotice(
+                    kind=conflict.kind,
+                    record_ids=conflict.record_ids,
+                    topic=None,
+                    detail=f"withheld {conflict.kind}: {', '.join(rules)}",
+                )
+            )
+        else:
+            safe_conflicts.append(conflict)
+    safe_errors = []
+    for error in snap.errors:
+        if withhold_rules(f"{error.path}\n{error.error}"):
+            safe_errors.append(LoadError(path=error.kind, error="withheld", kind=error.kind))
+        else:
+            safe_errors.append(error)
 
     return BriefResult(
         project_id=store.project_id,
@@ -279,14 +380,15 @@ def build_brief(
         handoff_status=ho_status,
         matched_handoff=matched_ho,
         handoff_ancestry=ho_anc,
-        candidate_handoffs=candidates,
-        active_records=selected,
+        candidate_handoffs=safe_candidates,
+        active_records=visible,
         omitted_records_count=omitted,
-        conflicts=graph.conflicts,
-        load_errors=snap.errors,
+        conflicts=safe_conflicts,
+        load_errors=safe_errors,
         security_advisories=advisories,
         stale_path_warnings=stale_paths,
         budget_chars=max(500, max_chars),
+        withheld=withheld,
     )
 
 
@@ -301,7 +403,8 @@ def format_brief_text(result: BriefResult) -> str:
         else "non-git workspace"
     )
     sections.append(
-        f"StateLore Brief | project={result.project_id} | checkout={result.checkout_id} | {vcs_line}"
+        f"StateLore Brief | project={result.project_id} | checkout={result.checkout_id} | "
+        f"origin={result.store_origin} | {vcs_line}"
     )
 
     # 2. High-priority alerts (integrity, conflicts, security advisories)
@@ -438,7 +541,9 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
     Text mode already truncates. This applies the same budget to the document
     an agent loads in ``--format json``, including handoff and record bodies.
     """
-    payload = result.to_dict()
+    payload = neutralize_rendered(result.to_dict())
+    if not isinstance(payload, dict):
+        payload = result.to_dict()
     budget = max(500, result.budget_chars)
     if _json_size(payload) <= budget:
         return payload
@@ -484,6 +589,8 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
     compact: dict[str, Any] = {
         "untrusted_data_notice": payload.get("untrusted_data_notice"),
         "store_notice": result.store_notice,
+        "store_origin": result.store_origin,
+        "withheld": list(result.withheld),
         "project_id": result.project_id,
         "store_path": result.store_path,
         "handoff_status": result.handoff_status,

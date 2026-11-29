@@ -8,7 +8,7 @@ from typing import Any
 
 from statelore.git_info import GitState, check_commit_ancestry, inspect_git
 from statelore.graph import analyze_records
-from statelore.model import HandoffStatus
+from statelore.model import HandoffStatus, timestamp_is_future
 from statelore.safe_fs import scan_store_anomalies
 from statelore.security import scan_for_injection_indicators, scan_for_secrets
 from statelore.store import MemoryStore
@@ -201,6 +201,17 @@ def run_check(
                             message=f"Referenced workspace path no longer exists: {rel_path}",
                         )
                     )
+        for field_name, stamp in (("created_at", rec.created_at), ("updated_at", rec.updated_at)):
+            if timestamp_is_future(stamp):
+                findings.append(
+                    CheckFinding(
+                        severity="warning",
+                        code="future_timestamp",
+                        item=rec.id,
+                        message=f"Record {field_name} is later than the local clock allows. The stored value was not changed.",
+                    )
+                )
+                break
         if gs.is_repo and rec.git_sha:
             anc = check_commit_ancestry(gs, rec.git_sha)
             if anc.status in {"diverged", "missing_commit"}:
@@ -233,6 +244,17 @@ def run_check(
                     message=f"Advisory: {i_hit.description} (heuristic check only).",
                 )
             )
+        for field_name, stamp in (("created_at", ho.created_at), ("updated_at", ho.updated_at)):
+            if timestamp_is_future(stamp):
+                findings.append(
+                    CheckFinding(
+                        severity="warning",
+                        code="future_timestamp",
+                        item=ho.id,
+                        message=f"Handoff {field_name} is later than the local clock allows. The stored value was not changed.",
+                    )
+                )
+                break
         if ho.status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED} and gs.is_repo and ho.head_sha:
             anc = check_commit_ancestry(gs, ho.head_sha)
             if anc.status in {"diverged", "missing_commit"}:

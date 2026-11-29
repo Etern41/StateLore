@@ -7,7 +7,7 @@ Run commands from the project directory, or pass `--workspace`. Add `--format js
 ```bash
 statelore note \
   --kind decision \
-  --confidence verified \
+  --confidence observed \
   --topic auth \
   --title "Session cookies stay server-side" \
   --evidence "Checked the login handler" \
@@ -17,7 +17,7 @@ statelore note \
 
 Kinds: `fact`, `decision`, `hypothesis`, `negative_result`, `error`, `historical`.
 
-Confidence, from stronger to weaker: `verified`, `observed`, `tentative`. The default is `observed`.
+Confidence, from stronger to weaker: `verified`, `observed`, `tentative`. The default is `observed`. It is the writer's assessment, not an independent check. Use `verified` only when the claim cites a check someone can run again or a source someone can open. A mistaken `verified` label blocks a later correction at lower confidence unless `--force-supersede` is passed.
 
 Status values are `active`, `superseded`, `disputed`, `retracted`, and `archived`. You normally change them through `--supersedes`, `archive`, or `retract` rather than by editing the frontmatter by hand. Hand-edited files are still loaded. `statelore check` reports files that do not match the schema, and one bad file does not hide the others.
 
@@ -98,4 +98,4 @@ Optional `.statelore.toml` in the project root can only lower the brief budget:
 default_budget_chars = 4000
 ```
 
-The file must be a regular file of at most 64 KiB. A symlink is refused. `default_budget_chars` must be from 500 to 100000 and can only lower the brief budget. The effective cap stays at 6000 unless you pass `--max-chars`. `store_path` and `project_id` in this file do not select a store. A directory inside the project is not opened unless you run `statelore store allow` in a terminal and confirm that path. `--store` does not grant that permission. `--project-id` selects a slot in your user store, not a directory from the checkout.
+The file must be a regular file of at most 64 KiB. A symlink is refused. `default_budget_chars` must be from 500 to 100000 and can only lower the brief budget. The effective cap stays at 6000 unless you pass `--max-chars`. `store_path` and `project_id` in this file do not select a store. A directory inside the project is not opened unless you run `statelore store allow` in a terminal and confirm that path. That approval replaces the user store for this checkout; the notes are not merged, and their confidence is unchanged. `statelore store disconnect` returns to the user store and deletes nothing. `--store` does not grant permission, and a write to an unauthorized `--store` is refused instead of being sent to another directory. `--project-id` does not open another project's memory. A terminal yes stops a noninteractive approval. It does not prove a person is present if a process already controls that terminal. `STATELORE_HOME`, `STATELORE_STORE`, and `STATELORE_CONFIG_DIR` outside the checkout are operator configuration. Inside the checkout they are ignored. StateLore is not a sandbox for an agent that already has your files or shell.

@@ -10,6 +10,7 @@ policies, permissions, or agent configuration.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 UNTRUSTED_BEGIN_MARKER = (
@@ -127,11 +128,6 @@ _INJECTION_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
         "Suspicious run of zero-width Unicode characters",
         re.compile(r"[\u200b-\u200d\ufeff]{3,}"),
     ),
-    (
-        "delimiter_spoofing",
-        "Attempt to spoof StateLore untrusted-data boundary markers",
-        re.compile(r"\[(?:BEGIN|END)\s+UNTRUSTED\s+MEMORY\s+DATA", re.IGNORECASE),
-    ),
 )
 
 
@@ -148,31 +144,127 @@ def scan_for_secrets(text: str) -> list[SecretFinding]:
     return findings
 
 
+_MARKER_DETECT = re.compile(
+    r"\[\s*(begin|end)\s+untrusted\s+memory\s+data\b[^\]]*\]",
+    re.IGNORECASE,
+)
+# These findings are specific enough to omit the record body from an automatic brief.
+WITHHOLD_RULES = frozenset(
+    {
+        "delimiter_spoofing",
+        "instruction_override",
+        "privilege_escalation_hint",
+        "shell_pipe_exec",
+    }
+)
+
+
+def _is_marker_ignorable(char: str) -> bool:
+    """Skip controls and format characters while detecting a spoofed marker."""
+    if char == "\x00":
+        return True
+    if char.isspace():
+        return False
+    return unicodedata.category(char) in {"Cf", "Cc"}
+
+
+def fold_for_marker_detection(text: str) -> tuple[str, list[int]]:
+    """Fold compatibility forms and invisible characters for marker detection.
+
+    The returned string is for detection only. ``origins[i]`` is the index in
+    ``text`` that produced folded character ``i``. Ordinary text is not rewritten.
+    """
+    folded: list[str] = []
+    origins: list[int] = []
+    pending_space = False
+    pending_index = 0
+
+    def flush_space() -> None:
+        nonlocal pending_space
+        if pending_space:
+            folded.append(" ")
+            origins.append(pending_index)
+            pending_space = False
+
+    for index, char in enumerate(text):
+        if _is_marker_ignorable(char):
+            continue
+        if char.isspace():
+            if not pending_space:
+                pending_index = index
+            pending_space = True
+            continue
+        flush_space()
+        for piece in unicodedata.normalize("NFKC", char):
+            if piece.isspace() or unicodedata.category(piece) in {"Cf", "Cc"}:
+                if not pending_space:
+                    pending_index = index
+                pending_space = True
+                continue
+            flush_space()
+            folded.append(piece)
+            origins.append(index)
+    return "".join(folded), origins
+
+
+def contains_boundary_marker(text: str) -> bool:
+    """Return True when text spoofs a StateLore boundary marker."""
+    folded, _origins = fold_for_marker_detection(text)
+    return _MARKER_DETECT.search(folded) is not None
+
+
 def scan_for_injection_indicators(text: str) -> list[InjectionFinding]:
     """Return advisory warnings for prompt-injection or text-smuggling patterns."""
     findings: list[InjectionFinding] = []
     seen: set[str] = set()
+    folded, _origins = fold_for_marker_detection(text)
     for rule, description, pattern in _INJECTION_PATTERNS:
         if rule in seen:
             continue
-        if pattern.search(text):
+        if pattern.search(text) or pattern.search(folded):
             seen.add(rule)
             findings.append(InjectionFinding(rule=rule, description=description))
+    if "delimiter_spoofing" not in seen and contains_boundary_marker(text):
+        findings.append(
+            InjectionFinding(
+                rule="delimiter_spoofing",
+                description="Attempt to spoof StateLore untrusted-data boundary markers",
+            )
+        )
     return findings
 
 
+def withhold_rules(text: str) -> list[str]:
+    """Return rule names that should keep content out of an automatic brief."""
+    return [hit.rule for hit in scan_for_injection_indicators(text) if hit.rule in WITHHOLD_RULES]
+
+
 def neutralize_boundary_markers(text: str) -> str:
-    """Escape embedded StateLore boundary markers and strip bidi/NUL control chars for safe display."""
-    cleaned = text.replace("\x00", "")
-    # Strip invisible bidi override characters in rendered output so they cannot disguise text
-    cleaned = re.sub(r"[\u202a-\u202e\u2066-\u2069]", "", cleaned)
-    cleaned = re.sub(
-        r"\[(BEGIN|END)\s+UNTRUSTED\s+MEMORY\s+DATA([^\]]*)\]",
-        r"[ESCAPED_\1_MARKER\2]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    return cleaned
+    """Escape spoofed boundary markers in rendered text.
+
+    Detection uses compatibility normalization and ignores invisible characters.
+    Characters outside a matched marker are left unchanged, apart from NUL.
+    """
+    folded, origins = fold_for_marker_detection(text)
+    matches = list(_MARKER_DETECT.finditer(folded))
+    cleaned = text
+    for match in reversed(matches):
+        start = origins[match.start()]
+        end = origins[match.end() - 1] + 1
+        kind = match.group(1).upper()
+        cleaned = cleaned[:start] + f"[ESCAPED_{kind}_MARKER]" + cleaned[end:]
+    return cleaned.replace("\x00", "")
+
+
+def neutralize_rendered(value: object) -> object:
+    """Neutralize marker spoofing in rendered JSON values. Non-strings pass through."""
+    if isinstance(value, str):
+        return neutralize_boundary_markers(value)
+    if isinstance(value, list):
+        return [neutralize_rendered(item) for item in value]
+    if isinstance(value, dict):
+        return {key: neutralize_rendered(item) for key, item in value.items()}
+    return value
 
 
 def wrap_untrusted_memory(content: str) -> str:

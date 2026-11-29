@@ -4,7 +4,7 @@ description: Keep local project memory across AI agents and sessions. Use automa
 license: Apache-2.0
 compatibility: Requires Python 3.11+ and the statelore CLI on PATH (or python -m statelore). Works offline; Git is optional.
 metadata:
-  version: "0.1.2"
+  version: "0.1.3"
   spec: "agentskills.io/v1"
 ---
 
@@ -26,7 +26,7 @@ Use this skill to maintain durable, inspectable, cross-agent project continuity 
 4. **Never store secrets or private transcripts:**
    Do not write API keys, passwords, tokens, `.env` values, raw chat logs, or personal credentials into notes or handoffs.
 5. **Save high-signal knowledge selectively:**
-   Use `statelore note` for durable facts, decisions, negative results (what failed and why), and verified gotchas — not routine progress chatter. Use `--supersedes <id>` when replacing a previous decision with new verified evidence.
+   Use `statelore note` for durable facts, decisions, negative results, and gotchas. Routine examples use `--confidence observed`. Reserve `verified` for a claim you can point at: a check that can be run again, or a source you can open. Confidence is the writer's assessment, not an independent authentication. A wrong `verified` label blocks a later lower-confidence correction unless `--force-supersede` is passed.
 6. **Save a handoff before pausing or switching agents:**
    Use `statelore handoff` to capture achieved work, verification evidence, open work, risks, and the concrete next step.
    The checkpoint exists only after that command finishes. Stopping the session earlier leaves it unwritten.
@@ -49,7 +49,7 @@ statelore get <record-or-handoff-id>
 ```bash
 statelore note \
   --kind decision \
-  --confidence verified \
+  --confidence observed \
   --topic "<topic-slug>" \
   --title "<concise decision or finding>" \
   --evidence "<test or source citation>" \
@@ -65,7 +65,7 @@ statelore handoff \
   --task "<task-slug>" \
   --status open \
   --summary "<what was done and current state>" \
-  --achieved "<verified milestone>" \
+  --achieved "<what was checked>" \
   --evidence "<checks run and outcomes>" \
   --open-work "<remaining work>" \
   --next-step "<exact next action>"

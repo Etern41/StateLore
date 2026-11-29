@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -67,6 +67,45 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+# A few minutes of clock skew is not a future-dated record.
+FUTURE_TIMESTAMP_SKEW = timedelta(minutes=10)
+
+
+def parse_timestamp(value: str) -> datetime:
+    """Parse an ISO-8601 timestamp, including a trailing ``Z``, as UTC."""
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def timestamp_is_future(value: str, *, now: datetime | None = None) -> bool:
+    """Return True when ``value`` is later than now plus a small clock skew."""
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    try:
+        parsed = parse_timestamp(value)
+    except ValueError:
+        return False
+    return parsed > current.astimezone(UTC) + FUTURE_TIMESTAMP_SKEW
+
+
+def chronological_rank(value: str, *, now: datetime | None = None) -> float:
+    """Return a UTC sort key. A far-future stamp does not outrank the present."""
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    current = current.astimezone(UTC)
+    try:
+        parsed = parse_timestamp(value)
+    except ValueError:
+        return 0.0
+    if parsed > current + FUTURE_TIMESTAMP_SKEW:
+        return float("-inf")
+    return parsed.timestamp()
+
+
 def generate_id(prefix: str) -> str:
     """Generate a sortable, collision-resistant record/handoff identifier."""
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -104,7 +143,7 @@ def _string_list(meta: FrontmatterDict, key: str) -> list[str]:
 
 def _validate_iso_timestamp(value: str, field_name: str) -> str:
     try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parse_timestamp(value)
     except ValueError as exc:
         raise MalformedRecordError(f"Field {field_name!r} is not a valid ISO-8601 timestamp: {value!r}") from exc
     return value

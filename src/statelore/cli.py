@@ -42,12 +42,19 @@ from statelore.paths import (
     get_config_dir,
     install_store_hint,
     resolve_project_store_dir,
+    validate_safe_slug,
 )
 from statelore.runner import format_run_text, run_bounded_command
 from statelore.safe_fs import is_reparse_or_symlink, safe_unlink
-from statelore.security import wrap_untrusted_memory
+from statelore.security import neutralize_rendered, wrap_untrusted_memory
 from statelore.store import MemoryStore
-from statelore.trust import path_is_inside, record_store_approval, select_store_dir
+from statelore.trust import (
+    NOTICE_FOREIGN_ID,
+    forget_store_approval,
+    path_is_inside,
+    record_store_approval,
+    select_store_dir,
+)
 
 
 @dataclass
@@ -59,6 +66,7 @@ class AppContext:
     store: MemoryStore
     git: GitState
     store_notice: str | None = None
+    store_origin: str = "user"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -181,6 +189,8 @@ def _build_parser() -> argparse.ArgumentParser:
     allow_p = store_sub.add_parser("allow", help="Connect one directory after a terminal confirmation.")
     allow_p.add_argument("--path", help="Directory to connect. Does not default to a path from project config.")
     allow_p.set_defaults(func=cmd_store_allow)
+    disconnect_p = store_sub.add_parser("disconnect", help="Forget an approval and return to the user store.")
+    disconnect_p.set_defaults(func=cmd_store_disconnect)
 
     setup_p = sub.add_parser("setup", help="Install StateLore once for the agents on this machine.")
     _add_plan_confirmation(setup_p)
@@ -243,15 +253,20 @@ def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState,
     project_id, user_store, cfg = resolve_project_store_dir(
         project_root,
         git_common_dir=git_state.git_common_dir,
-        explicit_project_id=args.project_id,
     )
     return workspace, project_root, git_state, project_id, user_store, cfg
 
 
-def _context(args: argparse.Namespace, *, local: bool = False) -> AppContext:
+def _context(args: argparse.Namespace, *, local: bool = False, write: bool = False) -> AppContext:
     workspace, project_root, git_state, project_id, user_store, cfg = _workspace_identity(args)
     if args.store and local:
         raise UsageError("Use either --store or --local, not both.")
+    explicit_id = validate_safe_slug(args.project_id, field_name="project_id") if args.project_id else None
+    if write and explicit_id and explicit_id != project_id:
+        raise UsageError(
+            "--project-id does not match this checkout. "
+            "It cannot select another project's memory. Nothing was written."
+        )
     requested: Path | None
     if local:
         requested = project_root / PROJECT_LOCAL_STORE_DIR
@@ -261,17 +276,27 @@ def _context(args: argparse.Namespace, *, local: bool = False) -> AppContext:
             requested = project_root / requested
     else:
         requested = None
-    store_dir, notice = select_store_dir(
+    choice = select_store_dir(
         project_id,
         user_store=user_store,
         requested=requested,
         project_root=project_root,
         config_names_store=cfg.store_path is not None,
     )
-    # The id is the checkout id, never the id written inside a store.
-    store = MemoryStore(store_dir, project_id)
+    if write and requested is not None:
+        try:
+            requested_resolved = requested.expanduser().resolve()
+        except OSError:
+            requested_resolved = None
+        if requested_resolved != choice.path:
+            raise UsageError("The requested store is not authorized for this checkout. Nothing was written.")
+    notice = choice.notice
+    if explicit_id and explicit_id != project_id:
+        notice = NOTICE_FOREIGN_ID if not notice else f"{notice} {NOTICE_FOREIGN_ID}"
+    # The id is the checkout id, never an id supplied by the caller or written in a store.
+    store = MemoryStore(choice.path, project_id)
     args.store_notice = notice
-    return AppContext(workspace, project_root, store, git_state, notice)
+    return AppContext(workspace, project_root, store, git_state, notice, choice.origin)
 
 
 def _emit(args: argparse.Namespace, text: str, payload: dict[str, Any]) -> None:
@@ -323,9 +348,40 @@ def _local_store_choice(project_root: Path, requested: str | None) -> Path:
     raise UsageError("Both .statelore and .keeprelay exist. Pass --path to choose one.")
 
 
+def _require_matching_project_id(args: argparse.Namespace, project_id: str) -> None:
+    """Reject a caller-supplied id before any write."""
+    if not args.project_id:
+        return
+    explicit = validate_safe_slug(args.project_id, field_name="project_id")
+    if explicit != project_id:
+        raise UsageError(
+            "--project-id does not match this checkout. "
+            "It cannot select another project's memory. Nothing was written."
+        )
+
+
+def cmd_store_disconnect(args: argparse.Namespace) -> int:
+    """Forget the approval for this checkout. Notes in both stores stay where they are."""
+    _workspace, project_root, _git, project_id, _user_store, _cfg = _workspace_identity(args)
+    _require_matching_project_id(args, project_id)
+    if path_is_inside(get_config_dir(), project_root):
+        raise UsageError(
+            "Refusing to change an approval inside this project. "
+            "Unset STATELORE_CONFIG_DIR or STATELORE_HOME when it points at the checkout."
+        )
+    removed = forget_store_approval(get_config_dir(), project_id)
+    if removed:
+        text = f"Disconnected the approved store for project {project_id}. Notes were not deleted or moved."
+    else:
+        text = f"No approved store was connected for project {project_id}. The user store stays in use."
+    _emit(args, text, {"disconnected": removed, "project_id": project_id})
+    return 0
+
+
 def cmd_store_allow(args: argparse.Namespace) -> int:
     """Record an owner approval. Do not read, copy, or modify the store."""
     _workspace, project_root, _git, project_id, _user_store, _cfg = _workspace_identity(args)
+    _require_matching_project_id(args, project_id)
     if path_is_inside(get_config_dir(), project_root):
         raise UsageError(
             "Refusing to write an approval inside this project. "
@@ -354,6 +410,7 @@ def cmd_store_allow(args: argparse.Namespace) -> int:
 def cmd_init(args: argparse.Namespace) -> int:
     if args.local:
         _workspace, project_root, _git, project_id, _user_store, _cfg = _workspace_identity(args)
+        _require_matching_project_id(args, project_id)
         target = project_root / PROJECT_LOCAL_STORE_DIR
         if path_is_inside(get_config_dir(), project_root):
             raise UsageError(
@@ -370,7 +427,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                 "Nothing was created. Run statelore init without --local to use the store outside the project."
             )
         record_store_approval(get_config_dir(), project_id, target.resolve())
-    ctx = _context(args, local=args.local)
+    ctx = _context(args, local=args.local, write=True)
     path = ctx.store.init()
     _emit(
         args,
@@ -401,6 +458,7 @@ def cmd_brief(args: argparse.Namespace) -> int:
         git_state=ctx.git,
     )
     result.store_notice = ctx.store_notice
+    result.store_origin = ctx.store_origin
     if args.format == "json":
         print(json.dumps(brief_json_document(result), indent=2, ensure_ascii=False))
     else:
@@ -410,7 +468,7 @@ def cmd_brief(args: argparse.Namespace) -> int:
 
 
 def cmd_note(args: argparse.Namespace) -> int:
-    ctx = _context(args)
+    ctx = _context(args, write=True)
     body = args.body
     if args.body_file:
         body = _read_body_file(args.body_file, ctx.project_root)
@@ -438,7 +496,7 @@ def cmd_note(args: argparse.Namespace) -> int:
 
 
 def cmd_handoff(args: argparse.Namespace) -> int:
-    ctx = _context(args)
+    ctx = _context(args, write=True)
     from statelore.paths import compute_checkout_id
 
     handoff = ctx.store.add_handoff(
@@ -484,7 +542,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     _emit(
         args,
         wrap_untrusted_memory("\n".join(lines)),
-        {"untrusted_data_notice": notice, "matches": payload},
+        {"untrusted_data_notice": notice, "matches": neutralize_rendered(payload)},
     )
     return 0
 
@@ -497,7 +555,7 @@ def cmd_get(args: argparse.Namespace) -> int:
     _emit(
         args,
         wrap_untrusted_memory(rendered),
-        {"untrusted_data_notice": notice, "item": item.to_dict()},
+        {"untrusted_data_notice": notice, "item": neutralize_rendered(item.to_dict())},
     )
     return 0
 
@@ -510,14 +568,14 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
-    ctx = _context(args)
+    ctx = _context(args, write=True)
     dest = ctx.store.archive_item(args.item_id, reason=args.reason, retract=False)
     _emit(args, f"Archived {args.item_id} to {dest}.", {"id": args.item_id, "path": str(dest)})
     return 0
 
 
 def cmd_retract(args: argparse.Namespace) -> int:
-    ctx = _context(args)
+    ctx = _context(args, write=True)
     dest = ctx.store.archive_item(args.item_id, reason=args.reason, retract=True)
     _emit(args, f"Retracted {args.item_id} to {dest}.", {"id": args.item_id, "path": str(dest)})
     return 0
@@ -526,7 +584,7 @@ def cmd_retract(args: argparse.Namespace) -> int:
 def cmd_delete(args: argparse.Namespace) -> int:
     if not args.yes:
         raise UsageError("Refusing to delete without --yes.")
-    ctx = _context(args)
+    ctx = _context(args, write=True)
     removed = ctx.store.delete_item(args.item_id)
     _emit(args, f"Deleted {args.item_id}.", {"id": args.item_id, "path": str(removed)})
     return 0

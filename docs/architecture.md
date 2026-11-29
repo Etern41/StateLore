@@ -23,7 +23,7 @@ OS config directory
   statelore/uninstall-receipts/
 ```
 
-The core modules do not import an agent SDK, an Obsidian library, or an HTTP client. The default `<id>` comes from the checkout, or from `--project-id`, not from a project file. A project file cannot connect a store.
+The core modules do not import an agent SDK, an Obsidian library, or an HTTP client. The default `<id>` comes from the checkout, not from `--project-id` or a project file. A project file cannot connect a store. An approved directory replaces the user store for that checkout.
 
 | Module | Role |
 | --- | --- |
@@ -51,7 +51,7 @@ When an agent uses the skill, the intended order is:
 4. Verified StateLore records and a handoff that matches this checkout.
 5. Tentative notes, hypotheses, and anything `check` flagged.
 
-A record's date is not a rank. `verified` outranks `observed`, which outranks `tentative`, and only an explicit `supersedes` link retires an older record. A lower-confidence record cannot retire a verified one unless the person writing it passes `--force-supersede`.
+A record's date is compared as a timestamp, including offsets, not as text. A stamp far in the future does not sort ahead of a correctly dated one. `verified` outranks `observed`, which outranks `tentative`, and only an explicit `supersedes` link retires an older record. A lower-confidence record cannot retire a verified one unless the person writing it passes `--force-supersede`. The confidence label is the writer's assessment.
 
 ## Identity across checkouts
 

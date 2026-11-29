@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from statelore.errors import SecurityError, StoreError, UsageError
@@ -50,6 +51,21 @@ NOTICE_LINK = (
     "StateLore did not follow the connected store because it is a link. "
     "The user store stays in use. Project memory was not opened or changed."
 )
+NOTICE_FOREIGN_ID = (
+    "StateLore ignored --project-id. An identifier does not grant another project's store. "
+    "This checkout's store stays in use."
+)
+
+
+@dataclass(frozen=True)
+class StoreChoice:
+    """The directory StateLore will open, and why."""
+
+    path: Path
+    notice: str | None
+    origin: str
+
+
 NOTICE_INSIDE_PROJECT = (
     "StateLore ignored a store or config path inside this project. "
     "The user store outside the checkout stays in use. "
@@ -150,6 +166,28 @@ def record_store_approval(config_dir: Path, project_id: str, store: Path) -> Pat
     return resolved
 
 
+def forget_store_approval(config_dir: Path, project_id: str) -> bool:
+    """Remove one approval. Neither store directory is deleted or modified."""
+    project_id = validate_safe_slug(project_id, field_name="project_id")
+    root = config_dir.resolve()
+    current, readable = load_store_approvals(root)
+    if not readable:
+        raise UsageError("The trusted store list is unreadable. It was not changed.")
+    if project_id not in current:
+        return False
+    del current[project_id]
+    payload = {
+        "schema_version": 1,
+        "approvals": [
+            {"project_id": key, "store": str(current[key])}
+            for key in sorted(current)
+        ],
+    }
+    with store_lock(root):
+        atomic_write_text(root, root / TRUST_FILE, json.dumps(payload, indent=2) + "\n")
+    return True
+
+
 def select_store_dir(
     project_id: str,
     *,
@@ -158,7 +196,7 @@ def select_store_dir(
     project_root: Path,
     config_names_store: bool,
     config_dir: Path | None = None,
-) -> tuple[Path, str | None]:
+) -> StoreChoice:
     """Choose the store directory without reading memory contents.
 
     ``requested`` is the path from ``--store`` or ``--local``. It is used only
@@ -202,4 +240,5 @@ def select_store_dir(
         notice = NOTICE_IGNORED_REQUEST
     elif unconfirmed and notice is None:
         notice = NOTICE_UNCONFIRMED
-    return selected, notice
+    origin = "approved" if selected != user_resolved else "user"
+    return StoreChoice(selected, notice, origin)

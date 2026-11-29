@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from statelore.model import CONFIDENCE_RANK, Confidence, KnowledgeRecord, RecordKind, RecordStatus
+from statelore.model import (
+    CONFIDENCE_RANK,
+    Confidence,
+    KnowledgeRecord,
+    RecordKind,
+    RecordStatus,
+    chronological_rank,
+)
 
 
 @dataclass(frozen=True)
@@ -129,7 +136,7 @@ def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
     # unless the edge is blocked as an unverified override or part of a cycle.
     eligible_roots = [
         rec
-        for rec in sorted(records, key=lambda r: (r.updated_at, r.id), reverse=True)
+        for rec in sorted(records, key=lambda r: (chronological_rank(r.updated_at), r.id), reverse=True)
         if rec.status == RecordStatus.ACTIVE and rec.id not in cycle_nodes
     ]
 

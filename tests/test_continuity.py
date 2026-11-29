@@ -16,6 +16,7 @@ from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.paths import (
     LEGACY_LOCAL_STORE_DIR,
     PROJECT_LOCAL_STORE_DIR,
+    canonical_project_id,
     compute_checkout_id,
     normalize_portable_path,
     resolve_project_store_dir,
@@ -193,8 +194,12 @@ def test_nested_directory_recovers_the_root_handoff(
     from statelore.paths import get_config_dir
     from statelore.trust import record_store_approval
 
-    record_store_approval(get_config_dir(), "demo-project", store)
-    common = ["--store", str(store), "--project-id", "demo-project"]
+    record_store_approval(
+        get_config_dir(),
+        canonical_project_id(repo, inspect_git(repo).git_common_dir),
+        store,
+    )
+    common = ["--store", str(store)]
     assert main([*common, "--workspace", str(repo), "init"]) == 0
     assert main([
         *common, "--workspace", str(repo), "handoff", "--task", "write-guide",
@@ -291,7 +296,7 @@ def test_untrusted_project_config_cannot_select_another_store(tmp_path: Path, mo
     monkeypatch.delenv("STATELORE_STORE", raising=False)
     victim = tmp_path / "victim"
     victim.mkdir()
-    victim_id, victim_store, _cfg = resolve_project_store_dir(victim, explicit_project_id="victim-project")
+    victim_id, victim_store, _cfg = resolve_project_store_dir(victim)
     MemoryStore(victim_store, victim_id).init()
     secret = victim_store / "records" / "secret.md"
     secret.write_text("other project\n", encoding="utf-8")
@@ -320,8 +325,9 @@ def test_untrusted_project_config_cannot_select_another_store(tmp_path: Path, mo
         explicit_store_is_exact=True,
         explicit_project_id="victim-project",
     )
-    assert chosen_id == "victim-project"
-    assert chosen_store == victim_store
+    assert chosen_id != "victim-project"
+    assert chosen_id != victim_id
+    assert chosen_store != victim_store
     outside = tmp_path / "outside-memory"
     (outside / "records").mkdir(parents=True)
     (outside / "records" / "x.md").write_text("outside-secret\n", encoding="utf-8")
@@ -382,8 +388,7 @@ def test_project_config_cannot_raise_the_json_budget(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / ".statelore.toml").write_text("default_budget_chars = 100000\n", encoding="utf-8")
-    store = tmp_path / "memory"
-    common = ["--workspace", str(workspace), "--store", str(store), "--project-id", "demo-project", "--format", "json"]
+    common = ["--workspace", str(workspace), "--format", "json"]
     assert main([*common, "init"]) == 0
     assert main([
         *common, "note", "--kind", "fact", "--title", "large", "--body", "y" * 20000,

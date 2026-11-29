@@ -31,6 +31,7 @@ from statelore.model import (
     KnowledgeRecord,
     RecordKind,
     RecordStatus,
+    chronological_rank,
     generate_id,
     utc_now_iso,
 )
@@ -531,7 +532,7 @@ class MemoryStore:
                 pool.append((rec, rec.status.value))
 
         tokens = [tok.lower() for tok in (query or "").split() if tok.strip()]
-        scored: list[tuple[int, str, KnowledgeRecord, str]] = []
+        scored: list[tuple[int, float, KnowledgeRecord, str]] = []
         for rec, eff in pool:
             if kind is not None and rec.kind != kind:
                 continue
@@ -559,7 +560,7 @@ class MemoryStore:
                         break
                 if not matched_all:
                     continue
-            scored.append((score, rec.updated_at, rec, eff))
+            scored.append((score, chronological_rank(rec.updated_at), rec, eff))
 
         scored.sort(key=lambda item: (item[0], item[1], item[2].id), reverse=True)
         return [(rec, eff) for _, _, rec, eff in scored[: max(1, limit)]]

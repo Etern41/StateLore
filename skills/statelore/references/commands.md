@@ -1,11 +1,12 @@
 # StateLore Command Reference
 
-All commands accept `--workspace <dir>`, `--store <dir>`, `--project-id <slug>`, and `--format text|json` (where supported).
+All commands accept `--workspace <dir>`, `--store <dir>`, `--project-id <slug>`, and `--format text|json` (where supported). `--project-id` does not open another project's memory. `--store` writes only when that directory is already the selected store.
 
 ## Core Continuity Commands
 
 - `statelore init [--local]` — Initialize the user store outside the project. `--local` asks in a terminal before creating `.statelore/` inside the project.
-- `statelore store allow [--path <dir>]` — Connect an existing directory after a terminal confirmation. This does not copy notes, and it does not make them trusted. A path in project config is not a default.
+- `statelore store allow [--path <dir>]` — Connect an existing directory after a terminal confirmation. This replaces the user store for this checkout. It does not copy notes, and it does not make them trusted. A path in project config is not a default.
+- `statelore store disconnect` — Forget that connection and use the user store again. Neither directory is deleted or modified.
 - `statelore brief [--task <slug>] [--query <text>] [--max-chars 6000] [--max-records 12]` — Assemble a bounded context brief with Git/non-Git freshness, conflict detection, and handoff resolution. `--format json` uses the same character budget as text. A project config file can lower that budget, not raise it.
 - `statelore note --kind <fact|decision|hypothesis|negative_result|error|historical> --title <text> [--confidence verified|observed|tentative] [--topic <slug>] [--body <text>] [--evidence <item>] [--path <relpath>] [--tag <tag>] [--supersedes <id>] [--conflicts-with <id>]` — Save a structured knowledge record.
 - `statelore handoff --task <slug> --summary <text> --next-step <text> [--status open|blocked|completed] [--achieved <item>] [--evidence <item>] [--open-work <item>] [--risk <item>] [--path <relpath>]` — Save a work continuity checkpoint.
