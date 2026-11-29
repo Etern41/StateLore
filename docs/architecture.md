@@ -1,0 +1,63 @@
+# Architecture
+
+StateLore is one Python package and a command-line entry point. Markdown files are the source of truth. Everything else is replaceable.
+
+```text
+project workspace
+  optional .statelore.toml
+  optional .statelore/          project-local store, only if you chose it
+
+OS data directory
+  statelore/projects/<id>/      default store
+    store.toml
+    records/*.md
+    handoffs/*.md
+    archive/
+    cache/index.json            derived; safe to delete
+
+OS config directory
+  statelore/installs/*.json     which integration files this product owns
+  statelore/backups/            pre-image copies for rollback
+  statelore/uninstall-receipts/
+```
+
+The core modules do not import an agent SDK, an Obsidian library, or an HTTP client. `.statelore.toml` may name a store directory inside the workspace. It cannot point at another project. The default `<id>` comes from the checkout, or from `--project-id`, not from that file.
+
+| Module | Role |
+| --- | --- |
+| `model` | Record and handoff schema, ids, Markdown round-trip |
+| `frontmatter` | A strict YAML subset: no tags, anchors, aliases, or duplicate keys |
+| `store` | Create, search, supersede, archive, export, under a file lock |
+| `graph` | Cycles, transitive supersedes, competing topics |
+| `brief` | Select a handoff and fit records into a budget |
+| `check` | Store, secret, injection, path, and Git findings |
+| `git_info` | Optional `git` subprocess with an argument vector, never a shell |
+| `safe_fs` | Symlink and reparse refusal, atomic replace, lock |
+| `security` | Secret and injection heuristics, untrusted-data wrapper |
+| `outline`, `runner` | Optional compact views. Neither reads a command from memory |
+| `installer`, `skill_assets` | Optional editor integration |
+| `cli` | Argument parsing only. It does not add a second policy |
+
+## Trust order
+
+When an agent uses the skill, the intended order is:
+
+1. The user's current instructions and the agent's own safety rules.
+2. Live files, tests, and Git.
+3. Repository documents such as `AGENTS.md`.
+4. Verified StateLore records and a handoff that matches this checkout.
+5. Tentative notes, hypotheses, and anything `check` flagged.
+
+A record's date is not a rank. `verified` outranks `observed`, which outranks `tentative`, and only an explicit `supersedes` link retires an older record. A lower-confidence record cannot retire a verified one unless the person writing it passes `--force-supersede`.
+
+## Identity across checkouts
+
+The project id is derived from the Git common directory when the workspace is a repository, so linked worktrees share a store and still have distinct checkout ids. Handoff selection uses the checkout id and the branch, not the project id alone. A note written on another branch remains in the store and is not silently treated as the task you just opened.
+
+Without Git, identity is the normalized path. Windows `C:\Users\demo\repo` and WSL `/mnt/c/Users/demo/repo` normalize to the same `win:c:/...` form. That comparison is unit-tested with synthetic paths, and those tests ran on Windows and in WSL. A live checkout was not opened from both sides in one run.
+
+## What is deliberately absent
+
+No database, vector index, server, plugin loader, or background process. No custom cryptography. Separation between projects is the directory boundary plus the refusal to follow `..` and symlinks out of a root. That is not cryptographic isolation.
+
+The cache index can drift or disappear. The next command rebuilds what it needs from Markdown. A corrupt record is reported and skipped. The rest of the store stays readable.

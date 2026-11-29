@@ -1,0 +1,102 @@
+# Use
+
+Run commands from the project directory, or pass `--workspace`. Add `--format json` when another program will read the result.
+
+## Records
+
+```bash
+statelore note \
+  --kind decision \
+  --confidence verified \
+  --topic auth \
+  --title "Session cookies stay server-side" \
+  --evidence "Checked the login handler" \
+  --path "src/auth.py" \
+  --body "The browser never stores the session token."
+```
+
+Kinds: `fact`, `decision`, `hypothesis`, `negative_result`, `error`, `historical`.
+
+Confidence, from stronger to weaker: `verified`, `observed`, `tentative`. The default is `observed`.
+
+Status values are `active`, `superseded`, `disputed`, `retracted`, and `archived`. You normally change them through `--supersedes`, `archive`, or `retract` rather than by editing the frontmatter by hand. Hand-edited files are still loaded. `statelore check` reports files that do not match the schema, and one bad file does not hide the others.
+
+A new record does not supersede an older one because it is newer. Pass `--supersedes <id>` to say so. If the target is `verified` and the new record is not, the write is refused unless you pass `--force-supersede`. After a forced override, `check` warns. It does not fail forever.
+
+Two active `fact`, `decision`, or `hypothesis` records with the same topic and scope, and no supersedes link, are a competing pair. `check` warns. Recency is not a tie-break.
+
+`--conflicts-with <id>` records an explicit disagreement between active records. A supersedes cycle is an error and is not resolved by guessing. A supersedes link whose target is missing is a warning unless that target has been archived.
+
+`--body-file` must be a regular file inside the project, not a symlink, and at most 200000 bytes.
+
+Secrets with a high-confidence shape (private keys, common token prefixes, password assignments, and similar) are refused. `--allow-sensitive` stores them anyway. Use that only for a synthetic example you intend to keep.
+
+## Handoffs
+
+```bash
+statelore handoff \
+  --task write-guide \
+  --summary "Outlined the storage section" \
+  --achieved "Decision record saved" \
+  --evidence "statelore check passed" \
+  --open-work "Examples are still missing" \
+  --risk "Branch was rebased this morning" \
+  --next-step "Add the synthetic example"
+```
+
+Status defaults to `open`. Other values: `blocked`, `completed`, `superseded`, `archived`.
+
+A new open or blocked handoff supersedes older open or blocked handoffs for the same task, checkout, and branch. It does not close a different task, even in the same directory.
+
+`statelore brief` then chooses as follows:
+
+- One matching open or blocked handoff for this checkout and branch is selected.
+- More than one task in this checkout and branch yields `ambiguous`. Pass `--task`.
+- A task that exists only on another branch or checkout is `other_scope_only`. It is not selected for you.
+- If Git can see that the recorded commit is not an ancestor of `HEAD`, or the commit is gone, the handoff is `stale`. `ahead` means this checkout has moved forward but the recorded commit is still an ancestor. `exact` means the commit matches. A directory without Git is `non_git`. A missing `git` binary is `git_unavailable`.
+
+Recorded commit ids are accepted only when they are 7 to 64 hexadecimal characters. Anything else is not passed to Git.
+
+## Brief, search, and maintenance
+
+```bash
+statelore brief
+statelore brief --task write-guide --query auth --max-chars 4000 --max-records 8
+statelore search "session"
+statelore get rec-20261129-120000-0123abcd
+statelore check
+statelore archive <id>
+statelore retract <id> --reason "The handler no longer does this"
+statelore delete <id> --yes
+statelore export --output ./memory-export --export-format markdown-dir
+```
+
+The default brief budget is 6000 characters and 12 records for both text and JSON. The untrusted-data wrapper around text is extra. Output is truncated to the budget and the result says so. Referenced relative paths that are missing become warnings. Absolute paths and `..` segments are not treated as workspace files.
+
+Search ranks by confidence, active status, and token hits. It does not dump the store.
+
+`export` writes JSON or a directory of Markdown. JSON replaces a regular file at the path you give. A Markdown directory export refuses a destination that already exists and is not empty. A symlink at the destination is refused.
+
+`--no-git` on `note` and `handoff` skips recording the current commit and branch. The workspace can still be a Git repository; the record simply does not claim a commit.
+
+## Outline and run
+
+```bash
+statelore outline src/app.py
+statelore run --timeout 30 --max-lines 40 -- pytest -q
+```
+
+`outline` prints a compact structural sketch for Python, Rust, Go, JavaScript/TypeScript, and Markdown headings. With a project root, a relative path must stay inside that root. Symlinks are rejected. Files over 2 MiB, or files that look binary, are rejected.
+
+`run` executes the argument vector you passed, with no shell, and writes a log under the cache directory. The digest keeps the head, the tail, and lines that look like errors. Captured output is truncated after 2000000 characters. A timeout exits 124. This reduces a long log in the conversation. It does not prove the command was correct, and it is not a substitute for reading a failing test when the failure matters.
+
+## Project file
+
+Optional `.statelore.toml` in the project root:
+
+```toml
+store_path = ".statelore"
+default_budget_chars = 4000
+```
+
+The file must be a regular file of at most 64 KiB. A symlink is refused. `store_path` must stay inside this project. A path to another project's store is rejected. Choose an external store with `--store`. `project_id` in this file is not used to select a store; pass `--project-id` when you want an explicit id. `default_budget_chars` must be from 500 to 100000 and can only lower the brief budget. The effective cap stays at 6000 unless you pass `--max-chars`.

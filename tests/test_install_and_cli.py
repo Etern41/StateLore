@@ -1,0 +1,405 @@
+"""Installer safety and the command-line workflow."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from statelore.cli import main
+from statelore.errors import ConflictError, SecurityError
+from statelore.installer import (
+    apply_plan,
+    apply_uninstall,
+    detect_environment,
+    plan_install,
+    plan_uninstall,
+    rollback_install,
+    sha256_text,
+)
+from statelore.outline import outline_file
+from statelore.runner import run_bounded_command
+from statelore.skill_assets import load_bundled_skill_files, validate_skill_frontmatter
+from tests.conftest import try_symlink
+
+
+def test_skill_matches_repository_copy_and_spec() -> None:
+    bundled = load_bundled_skill_files()
+    root = Path(__file__).resolve().parents[1] / "skills" / "statelore"
+    assert bundled["SKILL.md"] == (root / "SKILL.md").read_text(encoding="utf-8")
+    assert validate_skill_frontmatter(bundled["SKILL.md"]) == []
+
+
+def test_install_is_previewable_idempotent_and_preserves_user_text(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config = tmp_path / "config"
+    home = tmp_path / "home"
+    home.mkdir()
+    (workspace / "AGENTS.md").write_text("# Project notes\n\nKeep this paragraph.\n", encoding="utf-8")
+    (workspace / ".cursor" / "mcp.json").parent.mkdir(parents=True)
+    (workspace / ".cursor" / "mcp.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+    sentinel = (workspace / ".cursor" / "mcp.json").read_text(encoding="utf-8")
+
+    plan = plan_install(
+        scope="project",
+        workspace=workspace,
+        targets=["generic", "cursor", "claude"],
+        config_dir=config,
+        home=home,
+        store_hint=None,
+    )
+    assert plan.refused == []
+    assert any(change.action == "append" and change.path.name == "AGENTS.md" for change in plan.changes)
+    apply_plan(plan, config_dir=config)
+    text = (workspace / "AGENTS.md").read_text(encoding="utf-8")
+    assert "Keep this paragraph." in text
+    assert text.count("statelore:begin") == 1
+    assert sentinel == (workspace / ".cursor" / "mcp.json").read_text(encoding="utf-8")
+    assert (workspace / ".agents" / "skills" / "statelore" / "SKILL.md").is_file()
+    assert (workspace / ".cursor" / "rules" / "statelore.mdc").is_file()
+    assert "memory" not in (workspace / ".cursor" / "mcp.json").read_text(encoding="utf-8")
+
+    again = plan_install(
+        scope="project",
+        workspace=workspace,
+        targets=["generic", "cursor", "claude"],
+        config_dir=config,
+        home=home,
+    )
+    assert all(change.action == "skip" for change in again.changes)
+    apply_plan(again, config_dir=config)
+    assert (workspace / "AGENTS.md").read_text(encoding="utf-8").count("statelore:begin") == 1
+
+    agents = workspace / "AGENTS.md"
+    agents.write_text(agents.read_text(encoding="utf-8").replace("Recover bounded", "Recover SECRETLY"), encoding="utf-8")
+    drifted = plan_install(
+        scope="project",
+        workspace=workspace,
+        targets=["generic", "cursor", "claude"],
+        config_dir=config,
+        home=home,
+    )
+    assert any(change.action == "refuse" and change.path.name == "AGENTS.md" for change in drifted.changes)
+    with pytest.raises(ConflictError):
+        apply_plan(drifted, config_dir=config)
+
+    removal = plan_uninstall(plan.manifest_path)
+    receipt = apply_uninstall(removal, config_dir=config)
+    remaining = (workspace / "AGENTS.md").read_text(encoding="utf-8")
+    assert "Keep this paragraph." in remaining
+    assert "statelore:begin" not in remaining
+    assert not (workspace / ".agents" / "skills" / "statelore" / "SKILL.md").exists()
+    assert receipt["status"] == "uninstalled"
+    assert sentinel == (workspace / ".cursor" / "mcp.json").read_text(encoding="utf-8")
+
+
+def test_interrupted_install_rolls_back_without_leaving_a_partial_write(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config = tmp_path / "config"
+    plan = plan_install(scope="project", workspace=workspace, targets=["generic"], config_dir=config, home=tmp_path / "home")
+    with pytest.raises(ConflictError, match="interrupted"):
+        apply_plan(plan, config_dir=config, _interrupt_before_write=0)
+    journal = plan.manifest_path.with_suffix(".journal.json")
+    assert journal.is_file()
+    assert list(workspace.iterdir()) == []
+    restored = rollback_install(plan.manifest_path, config_dir=config)
+    assert any("unchanged" in item for item in restored)
+    assert not journal.exists()
+    assert list(workspace.iterdir()) == []
+    applied = apply_plan(plan, config_dir=config)
+    assert applied["status"] == "installed"
+    assert (workspace / "AGENTS.md").is_file()
+
+
+def test_rollback_refuses_a_backup_outside_the_config_directory(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    target = workspace / "AGENTS.md"
+    target.write_text("owned\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("injected\n", encoding="utf-8")
+    config = tmp_path / "config"
+    manifest = config / "installs" / "project-test.json"
+    manifest.parent.mkdir(parents=True)
+    digest = sha256_text("owned\n")
+    payload = {
+        "allowed_root": str(workspace),
+        "files": [
+            {
+                "path": str(target),
+                "kind": "instruction",
+                "action": "update",
+                "applied_action": "update",
+                "sha256": digest,
+                "backup": str(outside),
+            }
+        ],
+    }
+    manifest.with_suffix(".journal.json").write_text(json.dumps(payload), encoding="utf-8")
+    journal = manifest.with_suffix(".journal.json")
+    with pytest.raises(ConflictError, match="backup"):
+        rollback_install(manifest, config_dir=config)
+    assert target.read_text(encoding="utf-8") == "owned\n"
+    assert journal.is_file()
+
+
+def test_partial_rollback_keeps_completed_restores_and_the_journal(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    created = workspace / "AGENTS.md"
+    drifted = workspace / ".agents" / "skills" / "statelore" / "SKILL.md"
+    drifted.parent.mkdir(parents=True)
+    created.write_text("installed\n", encoding="utf-8")
+    drifted.write_text("user kept this\n", encoding="utf-8")
+    config = tmp_path / "config"
+    manifest = config / "installs" / "project-test.json"
+    manifest.parent.mkdir(parents=True)
+    payload = {
+        "allowed_root": str(workspace),
+        "files": [
+            {
+                "path": str(created),
+                "kind": "instruction",
+                "action": "create",
+                "applied_action": "create",
+                "sha256": sha256_text("installed\n"),
+                "backup": None,
+            },
+            {
+                "path": str(drifted),
+                "kind": "skill_file",
+                "action": "create",
+                "applied_action": "create",
+                "sha256": sha256_text("packaged\n"),
+                "previous_sha256": None,
+                "backup": None,
+            },
+        ],
+    }
+    journal = manifest.with_suffix(".journal.json")
+    journal.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ConflictError, match="journal was kept"):
+        rollback_install(manifest, config_dir=config)
+    assert not created.exists()
+    assert drifted.read_text(encoding="utf-8") == "user kept this\n"
+    assert journal.is_file()
+
+
+def test_uninstall_leaves_an_oversized_managed_file(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config = tmp_path / "config"
+    plan = plan_install(
+        scope="project",
+        workspace=workspace,
+        targets=["generic"],
+        config_dir=config,
+        home=tmp_path / "home",
+    )
+    apply_plan(plan, config_dir=config)
+    skill = workspace / ".agents" / "skills" / "statelore" / "SKILL.md"
+    skill.write_text("x" * 1_000_001, encoding="utf-8")
+    removal = plan_uninstall(plan.manifest_path)
+    assert any(change.action == "refuse" and change.path == skill for change in removal.changes)
+    apply_uninstall(removal, config_dir=config)
+    assert skill.read_text(encoding="utf-8") == "x" * 1_000_001
+
+
+def test_rollback_restores_created_instruction(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config = tmp_path / "config"
+    plan = plan_install(scope="project", workspace=workspace, targets=["generic"], config_dir=config, home=tmp_path / "home")
+    apply_plan(plan, config_dir=config)
+    assert (workspace / "AGENTS.md").is_file()
+    restored = rollback_install(plan.manifest_path, config_dir=config)
+    assert restored
+    assert not (workspace / "AGENTS.md").exists()
+    assert not plan.manifest_path.exists()
+
+
+def test_cli_handoff_between_two_invocations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "kr-home"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text("synthetic project\n", encoding="utf-8")
+    store = tmp_path / "memory"
+    common = ["--workspace", str(workspace), "--store", str(store), "--project-id", "demo-project"]
+    assert main([*common, "init"]) == 0
+    assert main([
+        *common, "note", "--kind", "decision", "--confidence", "verified", "--topic", "storage",
+        "--title", "Keep Markdown as the source of truth", "--evidence", "export roundtrip",
+    ]) == 0
+    assert main([
+        *common, "handoff", "--task", "write-guide", "--summary", "Decision recorded",
+        "--achieved", "Chose Markdown", "--evidence", "note saved", "--next-step", "Draft the guide",
+    ]) == 0
+    # A second task makes the next brief ambiguous until a task is chosen.
+    assert main([
+        *common, "handoff", "--task", "draw-figures", "--summary", "Not started",
+        "--next-step", "Sketch the diagram",
+    ]) == 0
+    assert main([*common, "--format", "json", "brief"]) == 0
+    # Capture by calling the library would be heavier; the JSON brief must describe ambiguity.
+    from statelore.brief import build_brief
+    from statelore.git_info import inspect_git
+    from statelore.store import MemoryStore
+
+    brief = build_brief(MemoryStore(store, "demo-project"), workspace, git_state=inspect_git(workspace))
+    assert brief.handoff_status == "ambiguous"
+    assert main([*common, "brief", "--task", "write-guide"]) == 0
+    assert main([*common, "search", "Markdown"]) == 0
+    assert main([*common, "check"]) == 0
+    exported = tmp_path / "export.json"
+    assert main([*common, "export", "--output", str(exported)]) == 0
+    payload = json.loads(exported.read_text(encoding="utf-8"))
+    assert payload["records"][0]["title"].startswith("Keep Markdown")
+    assert payload["handoffs"]
+
+
+def test_outline_and_run_stay_in_bounds(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    src = workspace / "pkg"
+    src.mkdir(parents=True)
+    (src / "mod.py").write_text("class Box:\n    def open(self) -> None:\n        return None\n", encoding="utf-8")
+    outside = tmp_path / "secret.py"
+    outside.write_text("TOKEN = 'nope'\n", encoding="utf-8")
+    link = src / "link.py"
+    outlined = outline_file(src / "mod.py", root=workspace)
+    assert any("class Box" in entry.signature for entry in outlined.entries)
+    if try_symlink(link, outside):
+        with pytest.raises(SecurityError):
+            outline_file(Path("pkg/link.py"), root=workspace)
+    with pytest.raises(SecurityError):
+        outline_file(Path("../secret.py"), root=workspace)
+    noisy = run_bounded_command(
+        [sys.executable, "-c", "print('\\n'.join(str(i) for i in range(200)))"],
+        cwd=workspace,
+        log_dir=tmp_path / "logs",
+        max_lines=12,
+        max_chars=500,
+    )
+    assert noisy.exit_code == 0
+    assert len(noisy.digest_lines) < 200
+    assert Path(noisy.log_path).is_file()
+
+
+def test_apply_refuses_edits_made_after_the_plan(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    agents = workspace / "AGENTS.md"
+    original = "Keep this paragraph.\n"
+    agents.write_text(original, encoding="utf-8")
+    config = tmp_path / "config"
+    plan = plan_install(
+        scope="project",
+        workspace=workspace,
+        targets=["generic"],
+        config_dir=config,
+        home=tmp_path / "home",
+    )
+    edited = "Keep this paragraph.\nEdited after the plan.\n"
+    agents.write_text(edited, encoding="utf-8")
+    with pytest.raises(ConflictError, match="changed after the install plan"):
+        apply_plan(plan, config_dir=config)
+    assert agents.read_text(encoding="utf-8") == edited
+    assert not plan.manifest_path.exists()
+    assert not plan.manifest_path.with_suffix(".journal.json").exists()
+
+
+def test_isolated_layouts_do_not_touch_unrelated_agent_files(tmp_path: Path) -> None:
+    """File placement is not evidence that a product loaded the skill."""
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    home = tmp_path / "home"
+    for name in (".codex", ".cursor", ".claude", ".gemini", ".antigravity"):
+        (home / name).mkdir(parents=True)
+    (home / ".codex" / "config.toml").write_text("model = \"unchanged\"\n", encoding="utf-8")
+    (home / ".cursor" / "argv.json").write_text("{}\n", encoding="utf-8")
+    (home / ".gemini" / "settings.json").write_text("{}\n", encoding="utf-8")
+    config = tmp_path / "config"
+    plan = plan_install(
+        scope="user",
+        workspace=workspace,
+        targets=["codex", "cursor", "claude", "antigravity"],
+        config_dir=config,
+        home=home,
+    )
+    apply_plan(plan, config_dir=config)
+    assert (home / ".agents" / "skills" / "statelore" / "SKILL.md").is_file()
+    assert (home / ".codex" / "AGENTS.md").is_file()
+    assert "statelore:begin" in (home / ".codex" / "AGENTS.md").read_text(encoding="utf-8")
+    assert (home / ".claude" / "CLAUDE.md").is_file()
+    assert not (home / ".gemini" / "skills").exists()
+    assert not (home / ".antigravity" / "skills").exists()
+    assert not (home / ".cursor" / "skills").exists()
+    assert (home / ".codex" / "config.toml").read_text(encoding="utf-8") == "model = \"unchanged\"\n"
+    assert (home / ".cursor" / "argv.json").read_text(encoding="utf-8") == "{}\n"
+    assert (home / ".gemini" / "settings.json").read_text(encoding="utf-8") == "{}\n"
+
+    project_plan = plan_install(
+        scope="project",
+        workspace=workspace,
+        targets=["cursor", "generic"],
+        config_dir=config,
+        home=home,
+    )
+    apply_plan(project_plan, config_dir=config)
+    assert (workspace / ".agents" / "skills" / "statelore" / "SKILL.md").is_file()
+    rule = (workspace / ".cursor" / "rules" / "statelore.mdc").read_text(encoding="utf-8")
+    assert "alwaysApply: false" in rule
+    removal = plan_uninstall(project_plan.manifest_path)
+    apply_uninstall(removal, config_dir=config)
+    assert not (workspace / ".agents" / "skills" / "statelore" / "SKILL.md").exists()
+
+
+def test_install_does_not_record_an_absolute_store_path(tmp_path: Path) -> None:
+    from statelore.paths import install_store_hint
+    from statelore.skill_assets import render_managed_instructions_block
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    outside = tmp_path / "memory"
+    hint = install_store_hint(workspace, outside)
+    assert hint is None
+    block = render_managed_instructions_block(hint)
+    assert str(outside) not in block
+    assert "Users" not in block
+
+
+def test_marker_outside_home_does_not_use_an_ancestor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import statelore.paths as paths
+
+    monkeypatch.setattr(paths.Path, "home", lambda: tmp_path / "home")
+    start = tmp_path / "srv" / "proj"
+    start.mkdir(parents=True)
+    (tmp_path / "srv" / ".statelore.toml").write_text('store_path = ".statelore"\n', encoding="utf-8")
+    assert paths.find_project_marker_root(start) is None
+
+
+def test_package_source_has_no_network_client() -> None:
+    import ast
+
+    root = Path(__file__).resolve().parents[1] / "src" / "statelore"
+    banned = ("urllib", "requests", "http", "socket", "httpx", "aiohttp")
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules.append(node.module)
+            for module in modules:
+                assert not module.startswith(banned), f"{path.name} imports {module}"
+
+
+def test_detect_does_not_require_optional_tools(tmp_path: Path) -> None:
+    workspace = tmp_path / "plain"
+    workspace.mkdir()
+    detected = detect_environment(workspace, home=tmp_path / "empty-home")
+    assert detected["recommended_targets"] == ["generic"]
+    assert detected["os"]

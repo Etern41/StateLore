@@ -1,0 +1,662 @@
+"""Source-of-truth local Markdown store with rebuildable derived index.
+
+Directory layout inside a project store:
+  store.toml            # Store metadata (schema version, project id, created_at)
+  records/<id>.md       # Active/superseded/disputed knowledge records
+  handoffs/<id>.md      # Open/blocked/completed/superseded work handoffs
+  archive/              # Archived/retracted records and handoffs (preserved, out of active brief)
+    records/<id>.md
+    handoffs/<id>.md
+  cache/                # Strictly derived, rebuildable index & logs (safe to delete anytime)
+    index.json
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from statelore import SCHEMA_VERSION, __version__
+from statelore.errors import ConflictError, MalformedRecordError, NotFoundError, SecurityError, StoreError
+from statelore.git_info import validate_git_sha
+from statelore.graph import analyze_records
+from statelore.model import (
+    CONFIDENCE_RANK,
+    Confidence,
+    Handoff,
+    HandoffStatus,
+    KnowledgeRecord,
+    RecordKind,
+    RecordStatus,
+    generate_id,
+    utc_now_iso,
+)
+from statelore.paths import validate_safe_slug
+from statelore.safe_fs import (
+    atomic_write_text,
+    ensure_within_root,
+    iter_safe_files,
+    safe_mkdir,
+    safe_read_text,
+    safe_unlink,
+    store_lock,
+)
+from statelore.security import scan_for_secrets
+
+
+@dataclass(frozen=True)
+class LoadError:
+    """A malformed or unreadable file encountered during store scanning."""
+
+    path: str
+    error: str
+    kind: str  # record | handoff | security
+
+
+@dataclass
+class StoreSnapshot:
+    """Complete read snapshot of a project store without crashing on corrupt files."""
+
+    records: list[KnowledgeRecord] = field(default_factory=list)
+    archived_records: list[KnowledgeRecord] = field(default_factory=list)
+    handoffs: list[Handoff] = field(default_factory=list)
+    archived_handoffs: list[Handoff] = field(default_factory=list)
+    errors: list[LoadError] = field(default_factory=list)
+
+
+class MemoryStore:
+    """Local-first Markdown store rooted at ``store_dir``."""
+
+    def __init__(self, store_dir: Path, project_id: str) -> None:
+        self.root = store_dir.resolve()
+        self.project_id = validate_safe_slug(project_id, field_name="project_id")
+        self.records_dir = self.root / "records"
+        self.handoffs_dir = self.root / "handoffs"
+        self.archive_records_dir = self.root / "archive" / "records"
+        self.archive_handoffs_dir = self.root / "archive" / "handoffs"
+        self.cache_dir = self.root / "cache"
+        self.meta_file = self.root / "store.toml"
+
+    def exists(self) -> bool:
+        """Return True if the store directory has been initialized."""
+        return self.meta_file.is_file() or self.records_dir.is_dir() or self.handoffs_dir.is_dir()
+
+    def read_existing_project_id(self) -> str | None:
+        """Return the project id already written in this store, if it has one."""
+        if not self.meta_file.is_file() or self.meta_file.is_symlink():
+            return None
+        raw = safe_read_text(self.root, self.meta_file, max_bytes=8192)
+        for line in raw.splitlines():
+            if line.startswith("project_id = "):
+                try:
+                    value = json.loads(line.split("=", 1)[1].strip())
+                except json.JSONDecodeError:
+                    return None
+                if isinstance(value, str):
+                    return validate_safe_slug(value, field_name="project_id")
+        return None
+
+    def init(self) -> Path:
+        """Idempotently initialize the store directory structure."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with store_lock(self.root):
+            safe_mkdir(self.root, self.records_dir)
+            safe_mkdir(self.root, self.handoffs_dir)
+            safe_mkdir(self.root, self.archive_records_dir)
+            safe_mkdir(self.root, self.archive_handoffs_dir)
+            safe_mkdir(self.root, self.cache_dir)
+            if not self.meta_file.exists():
+                now = utc_now_iso()
+                toml_text = (
+                    f'schema_version = {SCHEMA_VERSION}\n'
+                    f'created_by = "statelore {__version__}"\n'
+                    f'project_id = {json.dumps(self.project_id)}\n'
+                    f'created_at = {json.dumps(now)}\n'
+                )
+                atomic_write_text(self.root, self.meta_file, toml_text)
+        return self.root
+
+    def _load_records_from_dir(
+        self,
+        directory: Path,
+        errors: list[LoadError],
+    ) -> list[KnowledgeRecord]:
+        items: list[KnowledgeRecord] = []
+        if not directory.exists():
+            return items
+        problems: list[str] = []
+        try:
+            files = iter_safe_files(self.root, directory, suffix=".md", errors=problems)
+        except SecurityError as exc:
+            errors.append(LoadError(path=str(directory.relative_to(self.root)), error=str(exc), kind="security"))
+            return items
+        for problem in problems:
+            errors.append(LoadError(path=str(directory.relative_to(self.root)), error=problem, kind="security"))
+        for path in files:
+            rel = str(path.relative_to(self.root))
+            try:
+                raw = safe_read_text(self.root, path)
+                rec = KnowledgeRecord.from_markdown(raw, file_path=path)
+                if path.stem != rec.id:
+                    errors.append(
+                        LoadError(
+                            path=rel,
+                            error=f"Filename stem {path.stem!r} does not match frontmatter id {rec.id!r}.",
+                            kind="record",
+                        )
+                    )
+                items.append(rec)
+            except SecurityError as exc:
+                errors.append(LoadError(path=rel, error=str(exc), kind="security"))
+            except (MalformedRecordError, StoreError) as exc:
+                errors.append(LoadError(path=rel, error=str(exc), kind="record"))
+        return items
+
+    def _load_handoffs_from_dir(
+        self,
+        directory: Path,
+        errors: list[LoadError],
+    ) -> list[Handoff]:
+        items: list[Handoff] = []
+        if not directory.exists():
+            return items
+        problems: list[str] = []
+        try:
+            files = iter_safe_files(self.root, directory, suffix=".md", errors=problems)
+        except SecurityError as exc:
+            errors.append(LoadError(path=str(directory.relative_to(self.root)), error=str(exc), kind="security"))
+            return items
+        for problem in problems:
+            errors.append(LoadError(path=str(directory.relative_to(self.root)), error=problem, kind="security"))
+        for path in files:
+            rel = str(path.relative_to(self.root))
+            try:
+                raw = safe_read_text(self.root, path)
+                ho = Handoff.from_markdown(raw, file_path=path)
+                if path.stem != ho.id:
+                    errors.append(
+                        LoadError(
+                            path=rel,
+                            error=f"Filename stem {path.stem!r} does not match frontmatter id {ho.id!r}.",
+                            kind="handoff",
+                        )
+                    )
+                items.append(ho)
+            except SecurityError as exc:
+                errors.append(LoadError(path=rel, error=str(exc), kind="security"))
+            except (MalformedRecordError, StoreError) as exc:
+                errors.append(LoadError(path=rel, error=str(exc), kind="handoff"))
+        return items
+
+    def load_snapshot(self, *, include_archived: bool = False) -> StoreSnapshot:
+        """Load all records and handoffs without failing on individual malformed files."""
+        snap = StoreSnapshot()
+        if not self.root.exists():
+            return snap
+        snap.records = self._load_records_from_dir(self.records_dir, snap.errors)
+        snap.handoffs = self._load_handoffs_from_dir(self.handoffs_dir, snap.errors)
+        if include_archived:
+            snap.archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
+            snap.archived_handoffs = self._load_handoffs_from_dir(self.archive_handoffs_dir, snap.errors)
+        return snap
+
+    def _guard_secrets(self, text: str, *, allow_sensitive: bool) -> None:
+        if allow_sensitive:
+            return
+        hits = scan_for_secrets(text)
+        if hits:
+            rules = ", ".join(f"{h.rule} ({h.description})" for h in hits)
+            raise SecurityError(
+                "Refused to store potential secret/credential in memory: "
+                f"{rules}. Redact the value first or pass --allow-sensitive if this is a "
+                "synthetic placeholder."
+            )
+
+    def add_record(
+        self,
+        *,
+        kind: RecordKind,
+        title: str,
+        body: str = "",
+        confidence: Confidence = Confidence.OBSERVED,
+        status: RecordStatus = RecordStatus.ACTIVE,
+        topic: str | None = None,
+        scope: str = "project",
+        source: str | None = None,
+        agent: str | None = None,
+        git_sha: str | None = None,
+        branch: str | None = None,
+        supersedes: list[str] | None = None,
+        conflicts_with: list[str] | None = None,
+        tags: list[str] | None = None,
+        paths: list[str] | None = None,
+        evidence: list[str] | None = None,
+        record_id: str | None = None,
+        allow_sensitive: bool = False,
+        force_supersede: bool = False,
+    ) -> KnowledgeRecord:
+        """Create and persist a validated knowledge record."""
+        clean_title = title.strip()
+        if not clean_title:
+            raise MalformedRecordError("Record title cannot be empty.")
+
+        clean_body = body.strip()
+        combined_text = "\n".join(
+            [
+                clean_title,
+                clean_body,
+                *(evidence or []),
+                source or "",
+            ]
+        )
+        self._guard_secrets(combined_text, allow_sensitive=allow_sensitive)
+
+        clean_topic = validate_safe_slug(topic, field_name="topic") if topic else None
+        clean_supersedes = [validate_safe_slug(x, field_name="supersedes") for x in (supersedes or [])]
+        clean_conflicts = [validate_safe_slug(x, field_name="conflicts_with") for x in (conflicts_with or [])]
+
+        self.init()
+        with store_lock(self.root):
+            snap = self.load_snapshot(include_archived=True)
+            existing_by_id = {r.id: r for r in (*snap.records, *snap.archived_records)}
+
+            new_id = validate_safe_slug(record_id, field_name="id") if record_id else generate_id("rec")
+            if new_id in existing_by_id:
+                raise ConflictError(f"Record ID {new_id!r} already exists.")
+
+            # Validate supersedes references and epistemic override safety
+            for target_id in clean_supersedes:
+                if target_id == new_id:
+                    raise ConflictError("A record cannot supersede itself.")
+                if target_id not in existing_by_id:
+                    raise NotFoundError(f"Superseded record not found: {target_id!r}")
+                target = existing_by_id[target_id]
+                if (
+                    not force_supersede
+                    and target.confidence == Confidence.VERIFIED
+                    and CONFIDENCE_RANK[confidence] < CONFIDENCE_RANK[target.confidence]
+                ):
+                    raise ConflictError(
+                        f"Refusing to supersede verified record {target_id!r} with lower-confidence "
+                        f"({confidence.value}) record. Re-verify first (--confidence verified) or pass "
+                        "--force-supersede to record the dispute explicitly."
+                    )
+
+            now = utc_now_iso()
+            rec = KnowledgeRecord(
+                id=new_id,
+                kind=kind,
+                status=status,
+                confidence=confidence,
+                topic=clean_topic,
+                scope=scope.strip() or "project",
+                title=clean_title,
+                body=clean_body,
+                created_at=now,
+                updated_at=now,
+                source=source.strip() if source else None,
+                agent=agent.strip() if agent else None,
+                git_sha=validate_git_sha(git_sha),
+                branch=branch,
+                supersedes=clean_supersedes,
+                conflicts_with=clean_conflicts,
+                tags=[t.strip() for t in (tags or []) if t.strip()],
+                paths=[p.strip() for p in (paths or []) if p.strip()],
+                evidence=[e.strip() for e in (evidence or []) if e.strip()],
+            )
+
+            # Check for cycle before persisting
+            trial_graph = analyze_records([*snap.records, rec])
+            if trial_graph.cycles:
+                raise ConflictError(
+                    f"Adding record {new_id!r} would introduce a supersedes cycle: {trial_graph.cycles[0]}"
+                )
+
+            target_path = self.records_dir / f"{rec.id}.md"
+            rec.file_path = atomic_write_text(self.root, target_path, rec.to_markdown())
+
+            # Mark directly superseded active records in records/ with status=superseded
+            for old_id in clean_supersedes:
+                old_rec = existing_by_id.get(old_id)
+                if (
+                    old_rec is not None
+                    and old_rec.file_path is not None
+                    and old_rec.file_path.parent == self.records_dir
+                    and old_rec.status == RecordStatus.ACTIVE
+                ):
+                    old_rec.status = RecordStatus.SUPERSEDED
+                    old_rec.updated_at = now
+                    atomic_write_text(self.root, old_rec.file_path, old_rec.to_markdown())
+
+            self._rebuild_index_locked()
+            return rec
+
+    def get_item(self, item_id: str) -> KnowledgeRecord | Handoff:
+        """Fetch any record or handoff (active or archived) by ID."""
+        clean_id = validate_safe_slug(item_id, field_name="id")
+        candidates = [
+            (self.records_dir / f"{clean_id}.md", "record"),
+            (self.archive_records_dir / f"{clean_id}.md", "record"),
+            (self.handoffs_dir / f"{clean_id}.md", "handoff"),
+            (self.archive_handoffs_dir / f"{clean_id}.md", "handoff"),
+        ]
+        for path, kind in candidates:
+            safe_path = ensure_within_root(self.root, path, allow_missing=True)
+            if safe_path.is_file():
+                raw = safe_read_text(self.root, safe_path)
+                if kind == "record":
+                    return KnowledgeRecord.from_markdown(raw, file_path=safe_path)
+                return Handoff.from_markdown(raw, file_path=safe_path)
+        raise NotFoundError(f"Item not found: {clean_id!r}")
+
+    def archive_item(self, item_id: str, *, reason: str | None = None, retract: bool = False) -> Path:
+        """Archive or retract a record or handoff, moving it out of active memory."""
+        clean_id = validate_safe_slug(item_id, field_name="id")
+        self.init()
+        with store_lock(self.root):
+            item = self.get_item(clean_id)
+            if item.file_path is None:
+                raise StoreError(f"Stored item {clean_id} has no file path.")
+            now = utc_now_iso()
+            if isinstance(item, KnowledgeRecord):
+                item.status = RecordStatus.RETRACTED if retract else RecordStatus.ARCHIVED
+                if reason:
+                    item.retraction_reason = reason.strip()
+                item.updated_at = now
+                dest = self.archive_records_dir / f"{item.id}.md"
+                atomic_write_text(self.root, dest, item.to_markdown())
+                if item.file_path.resolve() != dest.resolve():
+                    safe_unlink(self.root, item.file_path)
+            else:
+                item.status = HandoffStatus.ARCHIVED
+                item.updated_at = now
+                dest = self.archive_handoffs_dir / f"{item.id}.md"
+                atomic_write_text(self.root, dest, item.to_markdown())
+                if item.file_path.resolve() != dest.resolve():
+                    safe_unlink(self.root, item.file_path)
+            self._rebuild_index_locked()
+            return dest
+
+    def delete_item(self, item_id: str) -> Path:
+        """Permanently delete a single owner-selected record or handoff."""
+        clean_id = validate_safe_slug(item_id, field_name="id")
+        self.init()
+        with store_lock(self.root):
+            item = self.get_item(clean_id)
+            if item.file_path is None:
+                raise StoreError(f"Stored item {clean_id} has no file path.")
+            removed_path = item.file_path
+            safe_unlink(self.root, removed_path)
+            self._rebuild_index_locked()
+            return removed_path
+
+    def add_handoff(
+        self,
+        *,
+        task: str,
+        summary: str,
+        next_step: str,
+        status: HandoffStatus = HandoffStatus.OPEN,
+        checkout_id: str | None = None,
+        branch: str | None = None,
+        head_sha: str | None = None,
+        ancestor_sha: str | None = None,
+        dirty_count: int = 0,
+        agent: str | None = None,
+        achieved: list[str] | None = None,
+        evidence: list[str] | None = None,
+        open_work: list[str] | None = None,
+        risks: list[str] | None = None,
+        related_records: list[str] | None = None,
+        paths: list[str] | None = None,
+        supersedes: list[str] | None = None,
+        body: str = "",
+        handoff_id: str | None = None,
+        allow_sensitive: bool = False,
+    ) -> Handoff:
+        """Save a new work continuity handoff checkpoint.
+
+        Automatically supersedes prior OPEN/BLOCKED handoffs for the *same*
+        ``(task, checkout_id, branch)`` while preserving parallel tasks untouched.
+        """
+        clean_task = validate_safe_slug(task, field_name="task")
+        clean_summary = summary.strip()
+        clean_next = next_step.strip()
+        if not clean_summary:
+            raise MalformedRecordError("Handoff summary cannot be empty.")
+        if not clean_next:
+            raise MalformedRecordError("Handoff next_step cannot be empty.")
+
+        combined = "\n".join(
+            [
+                clean_summary,
+                clean_next,
+                body,
+                *(achieved or []),
+                *(evidence or []),
+                *(open_work or []),
+                *(risks or []),
+            ]
+        )
+        self._guard_secrets(combined, allow_sensitive=allow_sensitive)
+
+        explicit_supersedes = [validate_safe_slug(x, field_name="supersedes") for x in (supersedes or [])]
+        clean_related = [validate_safe_slug(x, field_name="related_records") for x in (related_records or [])]
+
+        self.init()
+        with store_lock(self.root):
+            snap = self.load_snapshot(include_archived=False)
+            now = utc_now_iso()
+            new_id = validate_safe_slug(handoff_id, field_name="id") if handoff_id else generate_id("ho")
+            if any(h.id == new_id for h in snap.handoffs):
+                raise ConflictError(f"Handoff ID {new_id!r} already exists.")
+
+            auto_superseded: list[Handoff] = []
+            for prior in snap.handoffs:
+                if (
+                    prior.task == clean_task
+                    and prior.checkout_id == checkout_id
+                    and prior.branch == branch
+                    and prior.status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED}
+                ):
+                    auto_superseded.append(prior)
+
+            merged_supersedes = list(dict.fromkeys([*explicit_supersedes, *(p.id for p in auto_superseded)]))
+
+            ho = Handoff(
+                id=new_id,
+                task=clean_task,
+                status=status,
+                summary=clean_summary,
+                next_step=clean_next,
+                created_at=now,
+                updated_at=now,
+                checkout_id=checkout_id,
+                branch=branch,
+                head_sha=validate_git_sha(head_sha),
+                ancestor_sha=validate_git_sha(ancestor_sha or head_sha),
+                dirty_count=max(0, dirty_count),
+                agent=agent.strip() if agent else None,
+                achieved=[x.strip() for x in (achieved or []) if x.strip()],
+                evidence=[x.strip() for x in (evidence or []) if x.strip()],
+                open_work=[x.strip() for x in (open_work or []) if x.strip()],
+                risks=[x.strip() for x in (risks or []) if x.strip()],
+                related_records=clean_related,
+                paths=[x.strip() for x in (paths or []) if x.strip()],
+                supersedes=merged_supersedes,
+                body=body.strip(),
+            )
+            target_path = self.handoffs_dir / f"{ho.id}.md"
+            ho.file_path = atomic_write_text(self.root, target_path, ho.to_markdown())
+
+            for prior in auto_superseded:
+                if prior.file_path is not None:
+                    prior.status = HandoffStatus.SUPERSEDED
+                    prior.updated_at = now
+                    atomic_write_text(self.root, prior.file_path, prior.to_markdown())
+
+            self._rebuild_index_locked()
+            return ho
+
+    def search_records(
+        self,
+        *,
+        query: str | None = None,
+        kind: RecordKind | None = None,
+        topic: str | None = None,
+        tag: str | None = None,
+        scope: str | None = None,
+        include_superseded: bool = False,
+        include_archived: bool = False,
+        limit: int = 20,
+    ) -> list[tuple[KnowledgeRecord, str]]:
+        """Search records without loading or dumping the entire memory store.
+
+        Returns list of ``(record, effective_status)``.
+        """
+        snap = self.load_snapshot(include_archived=include_archived)
+        graph = analyze_records(snap.records)
+
+        pool: list[tuple[KnowledgeRecord, str]] = []
+        for rec in snap.records:
+            eff = "superseded" if rec.id in graph.superseded_by else rec.status.value
+            if not include_superseded and eff == "superseded":
+                continue
+            pool.append((rec, eff))
+        if include_archived:
+            for rec in snap.archived_records:
+                pool.append((rec, rec.status.value))
+
+        tokens = [tok.lower() for tok in (query or "").split() if tok.strip()]
+        scored: list[tuple[int, str, KnowledgeRecord, str]] = []
+        for rec, eff in pool:
+            if kind is not None and rec.kind != kind:
+                continue
+            if topic is not None and rec.topic != topic:
+                continue
+            if tag is not None and tag.lower() not in {t.lower() for t in rec.tags}:
+                continue
+            if scope is not None and rec.scope != scope:
+                continue
+
+            score = CONFIDENCE_RANK[rec.confidence] * 2
+            if eff == "active":
+                score += 5
+            if tokens:
+                haystack_title = f"{rec.title} {rec.topic or ''} {' '.join(rec.tags)}".lower()
+                haystack_body = f"{rec.body} {' '.join(rec.evidence)} {' '.join(rec.paths)}".lower()
+                matched_all = True
+                for tok in tokens:
+                    if tok in haystack_title:
+                        score += 6
+                    elif tok in haystack_body:
+                        score += 3
+                    else:
+                        matched_all = False
+                        break
+                if not matched_all:
+                    continue
+            scored.append((score, rec.updated_at, rec, eff))
+
+        scored.sort(key=lambda item: (item[0], item[1], item[2].id), reverse=True)
+        return [(rec, eff) for _, _, rec, eff in scored[: max(1, limit)]]
+
+    def rebuild_index(self) -> Path:
+        """Rebuild the derived cache index strictly from source-of-truth Markdown files."""
+        self.init()
+        with store_lock(self.root):
+            return self._rebuild_index_locked()
+
+    def _rebuild_index_locked(self) -> Path:
+        snap = self.load_snapshot(include_archived=True)
+        graph = analyze_records(snap.records)
+        payload: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "derived_cache": True,
+            "generated_at": utc_now_iso(),
+            "project_id": self.project_id,
+            "counts": {
+                "active_records": len(graph.active_records),
+                "total_records": len(snap.records),
+                "archived_records": len(snap.archived_records),
+                "handoffs": len(snap.handoffs),
+                "archived_handoffs": len(snap.archived_handoffs),
+                "load_errors": len(snap.errors),
+                "conflicts": len(graph.conflicts),
+            },
+            "records": [
+                {
+                    "id": r.id,
+                    "kind": r.kind.value,
+                    "status": r.status.value,
+                    "effective_status": "superseded" if r.id in graph.superseded_by else r.status.value,
+                    "superseded_by": graph.superseded_by.get(r.id),
+                    "confidence": r.confidence.value,
+                    "topic": r.topic,
+                    "title": r.title,
+                    "updated_at": r.updated_at,
+                }
+                for r in snap.records
+            ],
+            "handoffs": [
+                {
+                    "id": h.id,
+                    "task": h.task,
+                    "status": h.status.value,
+                    "branch": h.branch,
+                    "checkout_id": h.checkout_id,
+                    "head_sha": h.head_sha,
+                    "updated_at": h.updated_at,
+                }
+                for h in snap.handoffs
+            ],
+        }
+        index_path = self.cache_dir / "index.json"
+        return atomic_write_text(
+            self.root,
+            index_path,
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        )
+
+    def export_bundle(self, output_path: Path, *, fmt: str = "json") -> Path:
+        """Export all source-of-truth records and handoffs in an open, portable format."""
+        snap = self.load_snapshot(include_archived=True)
+        graph = analyze_records(snap.records)
+        out = output_path.expanduser().resolve()
+
+        if out.exists() and out.is_symlink():
+            raise SecurityError(f"Refusing to export through a symlink: {out}")
+
+        if fmt == "json":
+            bundle = {
+                "schema_version": SCHEMA_VERSION,
+                "exported_at": utc_now_iso(),
+                "project_id": self.project_id,
+                "records": [r.to_dict() for r in snap.records],
+                "archived_records": [r.to_dict() for r in snap.archived_records],
+                "handoffs": [h.to_dict() for h in snap.handoffs],
+                "archived_handoffs": [h.to_dict() for h in snap.archived_handoffs],
+                "superseded_by": graph.superseded_by,
+                "load_errors": [{"path": e.path, "error": e.error, "kind": e.kind} for e in snap.errors],
+            }
+            out.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(out.parent, out, json.dumps(bundle, indent=2, ensure_ascii=False) + "\n")
+            return out
+
+        if fmt == "markdown-dir":
+            if out.exists() and any(out.iterdir()):
+                raise ConflictError(f"Export directory already exists and is not empty: {out}")
+            out.mkdir(parents=True, exist_ok=True)
+            for subdir in ("records", "handoffs", "archive/records", "archive/handoffs"):
+                src_dir = self.root / subdir
+                if src_dir.is_dir():
+                    dst_dir = out / subdir
+                    dst_dir.mkdir(parents=True, exist_ok=True)
+                    for path in iter_safe_files(self.root, src_dir, suffix=".md"):
+                        shutil.copy2(path, dst_dir / path.name)
+            return out
+
+        raise StoreError(f"Unsupported export format: {fmt!r} (choose 'json' or 'markdown-dir').")
