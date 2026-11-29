@@ -349,20 +349,7 @@ class Handoff:
             "paths": list(self.paths),
             "supersedes": list(self.supersedes),
         }
-        rendered_body = self.body.strip()
-        if not rendered_body:
-            sections: list[str] = [f"# Handoff: {self.task}", "", f"**Summary:** {self.summary}"]
-            if self.achieved:
-                sections.extend(["", "## Achieved", *[f"- {item}" for item in self.achieved]])
-            if self.evidence:
-                sections.extend(["", "## Verification & Evidence", *[f"- {item}" for item in self.evidence]])
-            if self.open_work:
-                sections.extend(["", "## Open Work", *[f"- {item}" for item in self.open_work]])
-            sections.extend(["", "## Next Step", f"- {self.next_step}"])
-            if self.risks:
-                sections.extend(["", "## Risks & Blockers", *[f"- {item}" for item in self.risks]])
-            rendered_body = "\n".join(sections)
-        return dump_document(meta, rendered_body)
+        return dump_document(meta, rendered_handoff_body(self))
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize handoff to a JSON-compatible dictionary."""
@@ -449,3 +436,21 @@ class Handoff:
             body=body.strip(),
             file_path=file_path,
         )
+
+
+def rendered_handoff_body(handoff: Handoff) -> str:
+    """Return the body that will be stored. An empty body becomes the section template."""
+    supplied = handoff.body.strip()
+    if supplied:
+        return supplied
+    sections: list[str] = [f"# Handoff: {handoff.task}", "", f"**Summary:** {handoff.summary}"]
+    if handoff.achieved:
+        sections.extend(["", "## Achieved", *[f"- {item}" for item in handoff.achieved]])
+    if handoff.evidence:
+        sections.extend(["", "## Verification & Evidence", *[f"- {item}" for item in handoff.evidence]])
+    if handoff.open_work:
+        sections.extend(["", "## Open Work", *[f"- {item}" for item in handoff.open_work]])
+    sections.extend(["", "## Next Step", f"- {handoff.next_step}"])
+    if handoff.risks:
+        sections.extend(["", "## Risks & Blockers", *[f"- {item}" for item in handoff.risks]])
+    return "\n".join(sections)

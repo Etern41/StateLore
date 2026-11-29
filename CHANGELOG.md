@@ -2,7 +2,7 @@
 
 ## 0.2.0 — 2026-11-29
 
-User setup can install documented lifecycle hooks for Codex, Cursor, Claude Code, and Antigravity. A session start injects one bounded brief as historical data. A normal stop asks once for a checkpoint and does not resume a cancelled turn. Session end records that substantial work ended without a save. It does not invent the missing reasoning. An empty project adds no context. The same brief is not injected twice in one session.
+User setup can install documented lifecycle hooks for Codex, Cursor, Claude Code, and Antigravity. A session start sends a short reminder to run `statelore brief`. The notes stay in that command's output and are not copied into system or developer instructions. Later work in the same conversation can request another checkpoint, up to three times. A cancelled turn is not resumed. One session's save does not clear another session's unfinished work. A note is not treated as a finished task. Session end records only that substantial work ended without a save. An empty project adds no context. `statelore lifecycle disable` removes the hook commands and keeps the notes.
 
 A no-query brief keeps one current decision, one negative result, and one error when newer unrelated notes would otherwise fill the cap. Search can find a record by its id. An identical note or an identical open handoff is not written again.
 

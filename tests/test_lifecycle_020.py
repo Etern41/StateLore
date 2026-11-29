@@ -65,11 +65,12 @@ def test_session_start_injects_once_and_keeps_memory_untrusted(tmp_path: Path, m
     )
     first = json.loads(handle_hook("cursor", "recover", raw))
     text = first["additional_context"]
-    assert "BEGIN UNTRUSTED MEMORY DATA" in text
-    assert "Keep notes in Markdown" in text
+    assert "statelore brief" in text
+    assert "untrusted historical data" in text
+    assert "Keep notes in Markdown" not in text
     assert "TRANSCRIPT-SECRET" not in text
     assert "ASSISTANT-SECRET" not in text
-    assert "historical data" in text
+    assert first["env"]["STATELORE_SESSION"] == "session-a"
     second = json.loads(handle_hook("cursor", "recover", raw))
     assert second == {}
 
@@ -79,12 +80,14 @@ def test_compaction_reinjects_and_a_trivial_prompt_does_not(tmp_path: Path, monk
     project = _project(tmp_path)
     _note(project)
     start = _payload(project, "session-b", hook_event_name="SessionStart", source="startup")
-    assert "additionalContext" in json.loads(handle_hook("codex", "recover", start))["hookSpecificOutput"]
+    codex_start = json.loads(handle_hook("codex", "recover", start))
+    assert "statelore brief" in codex_start["hookSpecificOutput"]["additionalContext"]
+    assert "Keep notes in Markdown" not in codex_start["hookSpecificOutput"]["additionalContext"]
     trivial = _payload(project, "session-b", hook_event_name="UserPromptSubmit", prompt="hi")
     assert json.loads(handle_hook("codex", "recover", trivial)) == {}
     compact = _payload(project, "session-b", hook_event_name="SessionStart", source="compact")
     again = json.loads(handle_hook("codex", "recover", compact))
-    assert "Keep notes in Markdown" in again["hookSpecificOutput"]["additionalContext"]
+    assert "statelore brief" in again["hookSpecificOutput"]["additionalContext"]
 
 
 def test_stop_followup_happens_once_and_skip_abort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,6 +103,10 @@ def test_stop_followup_happens_once_and_skip_abort(tmp_path: Path, monkeypatch: 
     assert "ASSISTANT" not in first["followup_message"]
     second = json.loads(handle_hook("cursor", "stop", stop))
     assert "followup_message" not in second
+    later = "continue"
+    handle_hook("cursor", "mark", _payload(project, "session-c", hook_event_name="beforeSubmitPrompt", prompt=later))
+    third = json.loads(handle_hook("cursor", "stop", stop))
+    assert "followup_message" in third
     aborted = _payload(project, "session-d", hook_event_name="stop", status="aborted", loop_count=0)
     handle_hook("cursor", "mark", _payload(project, "session-d", hook_event_name="beforeSubmitPrompt", prompt=long_prompt))
     assert "followup_message" not in json.loads(handle_hook("cursor", "stop", aborted))
@@ -130,9 +137,9 @@ def test_session_end_records_a_gap_until_a_checkpoint_exists(
     handle_hook("claude", "end", _payload(project, "session-e", hook_event_name="SessionEnd"))
     assert main(["--workspace", str(project), "brief"]) == 0
     shown = capsys.readouterr().out
-    assert "without a new checkpoint" in shown
+    assert "without a saved note or handoff" in shown
     assert "BEGIN UNTRUSTED MEMORY DATA" in shown
-    assert shown.index("without a new checkpoint") < shown.index("BEGIN UNTRUSTED MEMORY DATA")
+    assert shown.index("without a saved note or handoff") < shown.index("BEGIN UNTRUSTED MEMORY DATA")
     assert main([
         "--workspace", str(project), "handoff", "--task", "storage",
         "--summary", "Markdown notes stayed outside the repository.",
@@ -140,7 +147,7 @@ def test_session_end_records_a_gap_until_a_checkpoint_exists(
     ]) == 0
     capsys.readouterr()
     assert main(["--workspace", str(project), "brief"]) == 0
-    assert "without a new checkpoint" not in capsys.readouterr().out
+    assert "without a saved note or handoff" not in capsys.readouterr().out
 
 
 def test_empty_project_and_disabled_hook_add_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,9 +300,93 @@ def test_hook_process_returns_bounded_context(tmp_path: Path, monkeypatch: pytes
         check=False,
     )
     assert completed.returncode == 0
-    assert "Keep notes in Markdown" in completed.stdout
-    assert "BEGIN UNTRUSTED MEMORY DATA" in completed.stdout
+    assert "statelore brief" in completed.stdout
+    assert "Keep notes in Markdown" not in completed.stdout
     assert completed.stderr == ""
+
+
+def test_one_session_save_does_not_clear_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    prompt = "Continue the storage work and leave the remaining step explicit."
+    for session in ("alpha", "beta"):
+        handle_hook("cursor", "recover", _payload(project, session, hook_event_name="sessionStart"))
+        handle_hook("cursor", "mark", _payload(project, session, hook_event_name="beforeSubmitPrompt", prompt=prompt))
+        handle_hook("cursor", "end", _payload(project, session, hook_event_name="sessionEnd"))
+    capsys.readouterr()
+    monkeypatch.setenv("STATELORE_SESSION", "alpha")
+    assert main([
+        "--workspace", str(project), "note", "--kind", "fact", "--title", "alpha only",
+        "--body", "saved from alpha",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--workspace", str(project), "brief"]) == 0
+    assert "without a saved note or handoff" in capsys.readouterr().out
+
+
+def test_changed_handoff_metadata_is_kept(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    first = store.add_handoff(
+        task="storage", summary="kept", next_step="continue", checkout_id="chk-1", branch="main", risks=["none"]
+    )
+    changed = store.add_handoff(
+        task="storage", summary="kept", next_step="continue", checkout_id="chk-1", branch="main", risks=["data loss"]
+    )
+    dirty = store.add_handoff(
+        task="storage", summary="kept", next_step="continue", checkout_id="chk-1", branch="main",
+        risks=["none"], dirty_count=4,
+    )
+    detailed = store.add_handoff(
+        task="storage", summary="kept", next_step="continue", checkout_id="chk-1", branch="main",
+        risks=["none"], body="The working tree changed.",
+    )
+    assert changed.id != first.id
+    assert dirty.id != first.id
+    assert detailed.id != first.id
+
+
+def test_unrelated_command_text_is_not_removed() -> None:
+    foreign = {
+        "version": 1,
+        "hooks": {"stop": [{"command": "echo statelore hook --app cursor --event stop", "timeout": 5}]},
+    }
+    merged = merge_hook_config("cursor", json.dumps(foreign))
+    stripped = json.loads(strip_hook_config(merged))
+    commands = [item["command"] for item in stripped["hooks"]["stop"]]
+    assert "echo statelore hook --app cursor --event stop" in commands
+    assert any("--integration-id statelore-lifecycle" in command for command in commands) is False
+
+
+def test_older_decision_is_found_among_other_decisions(tmp_path: Path) -> None:
+    from statelore.brief import build_brief, format_brief_text
+    from statelore.git_info import GitState
+
+    store = MemoryStore(tmp_path / "store", "demo")
+    older = store.add_record(
+        kind=RecordKind.DECISION, title="Keep storage in files", body="Use one user store.",
+        topic="storage", confidence=Confidence.OBSERVED,
+    )
+    for index in range(8):
+        store.add_record(
+            kind=RecordKind.DECISION, title=f"Billing rule {index}", body="Unrelated billing decision.",
+            topic="billing", confidence=Confidence.OBSERVED,
+        )
+        store.add_record(
+            kind=RecordKind.NEGATIVE_RESULT, title=f"Rejected cache {index}", body="Cache did not help billing.",
+            topic="billing", confidence=Confidence.OBSERVED,
+        )
+    found = store.search_records(query="storage files", limit=5)
+    assert found[0][0].id == older.id
+    text = format_brief_text(
+        build_brief(
+            store, tmp_path, query="storage files", max_records=12,
+            git_state=GitState(available=True, is_repo=False),
+        )
+    )
+    assert "Keep storage in files" in text
 
 
 def test_strip_is_idempotent() -> None:

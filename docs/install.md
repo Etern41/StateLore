@@ -38,7 +38,9 @@ User scope also merges lifecycle hooks into the documented files:
 - Claude Code: `~/.claude/settings.json`
 - Antigravity: `~/.gemini/config/hooks.json`
 
-Other hooks and settings in those files stay. Invalid JSON is left unchanged. Project scope does not write these files. The application may ask you to trust the hook command once. StateLore does not accept that prompt. A hook file is not proof the application loaded it.
+Other hooks and settings in those files stay. Invalid JSON is left unchanged. Project scope does not write these files. The application may ask you to trust the hook command once. StateLore does not accept that prompt. A hook file is not proof the application loaded it. The hook command is `python -I -m statelore`, so a project directory named `statelore` is not imported in front of the installed package.
+
+`statelore lifecycle disable` removes those hook commands and leaves notes and the skill in place. `STATELORE_DISABLE_HOOKS=1` makes the hook return immediately without reading or writing memory. Uninstall also removes the hooks.
 
 ## Safety properties
 

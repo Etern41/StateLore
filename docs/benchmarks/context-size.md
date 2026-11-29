@@ -58,5 +58,17 @@ A few hundred records is the inexpensive scale: each save reloads the Markdown s
 An empty project produces no recovery text. A project with memory is covered by the tables above.
 The hook does not call a model. A live agent session is a separate check and is not claimed here.
 
-Reproduce: `python -m pip install tiktoken` then `python benchmarks/context_size.py`.
+## Steady-state operations
+
+These times are for one brief, search, note, or handoff after the store already contained the records. The fixture files were written directly. Filling the store by repeating `statelore note` is slower, because each save reads the current files. That cost is not included below.
+
+| Records already stored | Brief | Search | Note | Handoff | Fixture write |
+| --- | --- | --- | --- | --- | --- |
+| 200 | 0.20 s | 0.09 s | 0.25 s | 0.20 s | 0.06 s |
+| 1000 | 0.97 s | 1.87 s | 0.93 s | 0.97 s | 0.24 s |
+
+Machine: Windows, CPython 3.12, this revision. No model API was called.
+
+Reproduce the token table with `python -m pip install tiktoken` then `python benchmarks/context_size.py`.
+Reproduce the times with `python benchmarks/steady_state.py`.
 Without tiktoken, token cells are `n/a`.

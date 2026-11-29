@@ -33,6 +33,7 @@ from statelore.model import (
     RecordStatus,
     chronological_rank,
     generate_id,
+    rendered_handoff_body,
     utc_now_iso,
 )
 from statelore.paths import validate_safe_slug
@@ -288,8 +289,13 @@ class MemoryStore:
 
             if record_id is None and not clean_supersedes and not clean_conflicts:
                 graph = analyze_records(snap.records)
-                wanted_evidence = list(evidence or [])
-                wanted_paths = list(paths or [])
+                wanted_evidence = [item.strip() for item in (evidence or []) if item.strip()]
+                wanted_paths = [item.strip() for item in (paths or []) if item.strip()]
+                wanted_tags = [item.strip() for item in (tags or []) if item.strip()]
+                wanted_scope = scope.strip() or "project"
+                wanted_source = source.strip() if source else None
+                wanted_agent = agent.strip() if agent else None
+                wanted_sha = validate_git_sha(git_sha)
                 for existing in snap.records:
                     if existing.id in graph.superseded_by or existing.status != RecordStatus.ACTIVE:
                         continue
@@ -299,8 +305,14 @@ class MemoryStore:
                         and existing.body == clean_body
                         and existing.topic == clean_topic
                         and existing.confidence == confidence
+                        and existing.scope == wanted_scope
+                        and existing.source == wanted_source
+                        and existing.agent == wanted_agent
+                        and existing.git_sha == wanted_sha
+                        and existing.branch == branch
                         and list(existing.evidence) == wanted_evidence
                         and list(existing.paths) == wanted_paths
+                        and list(existing.tags) == wanted_tags
                     ):
                         return existing
 
@@ -478,8 +490,29 @@ class MemoryStore:
                 same_achieved = [item.strip() for item in (achieved or []) if item.strip()]
                 same_evidence = [item.strip() for item in (evidence or []) if item.strip()]
                 same_open = [item.strip() for item in (open_work or []) if item.strip()]
+                same_risks = [item.strip() for item in (risks or []) if item.strip()]
+                same_paths = [item.strip() for item in (paths or []) if item.strip()]
+                wanted_agent = agent.strip() if agent else None
+                wanted_sha = validate_git_sha(head_sha)
+                wanted_ancestor = validate_git_sha(ancestor_sha or head_sha)
+                expected_body = rendered_handoff_body(
+                    Handoff(
+                        id="rec-compare",
+                        task=clean_task,
+                        status=status,
+                        summary=clean_summary,
+                        next_step=clean_next,
+                        created_at=now,
+                        updated_at=now,
+                        achieved=same_achieved,
+                        evidence=same_evidence,
+                        open_work=same_open,
+                        risks=same_risks,
+                        body=caller_body,
+                    )
+                )
                 for prior in snap.handoffs:
-                    if caller_body and prior.body != caller_body:
+                    if prior.body.strip() != expected_body:
                         continue
                     if (
                         prior.task == clean_task
@@ -488,8 +521,15 @@ class MemoryStore:
                         and list(prior.achieved) == same_achieved
                         and list(prior.evidence) == same_evidence
                         and list(prior.open_work) == same_open
+                        and list(prior.risks) == same_risks
+                        and list(prior.paths) == same_paths
+                        and list(prior.related_records) == clean_related
                         and prior.checkout_id == checkout_id
                         and prior.branch == branch
+                        and prior.head_sha == wanted_sha
+                        and prior.ancestor_sha == wanted_ancestor
+                        and prior.dirty_count == max(0, dirty_count)
+                        and prior.agent == wanted_agent
                         and prior.status == status
                     ):
                         return prior

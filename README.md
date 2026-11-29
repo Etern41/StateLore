@@ -38,7 +38,16 @@ The same brief size was measured for StateLore 0.1.4. The skill text is longer i
 
 A second synthetic store held the current decision, a negative result, a superseded decision, and 200 unrelated facts. The no-query brief stayed at 3,229 characters (685 tokens), included the current decision and the negative result, and left the superseded decision out. Search by the older decision's id returned that record first. Saving the same decision again added no file. Two session-start hook calls on an empty project added no context and took 0.22 seconds together.
 
-No model API was called for these measurements. Details and the reproduction command: [docs/benchmarks/context-size.md](docs/benchmarks/context-size.md).
+Ordinary operations on a store that was already full, measured separately from filling it:
+
+| Records already stored | Brief | Search | Note | Handoff |
+| --- | --- | --- | --- | --- |
+| 200 | 0.20 s | 0.09 s | 0.25 s | 0.20 s |
+| 1000 | 0.97 s | 1.87 s | 0.93 s | 0.97 s |
+
+Writing the 1,000 fixture files directly took 0.24 s. Building that store one command at a time is slower because each save reads the store again. That construction cost is not the cost of a later brief.
+
+No model API was called for these measurements. Details and the reproduction commands: [docs/benchmarks/context-size.md](docs/benchmarks/context-size.md).
 
 ## After setup
 
@@ -46,8 +55,8 @@ Use your agent as usual. After you approve the user-level install, StateLore add
 
 What runs without a StateLore command from you:
 
-- At session start, or on the first substantial prompt when that event exists, the hook builds one bounded brief and passes it to the agent as historical data. The same brief is not injected again in that session. Compaction and a cleared context can inject it once more. An empty project adds nothing.
-- A normal stop can ask the agent once to save a decision, a negative result, or the next step. A cancelled or failed turn is not resumed. The ask does not repeat.
+- At session start, or on the first real prompt when that event exists, the hook sends a short reminder to run `statelore brief` once. The notes themselves stay in the command output, inside the untrusted-data fence. They are not copied into system or developer instructions. The reminder is not repeated in that session. Compaction can send it again. An empty project sends nothing.
+- A normal stop can ask the agent to save when later work in the same conversation still needs a checkpoint. That continuation is capped at three requests. A cancelled or failed turn is not resumed. Saving a note does not by itself mean the task is finished, and one session's save does not clear another session's unfinished work.
 - When a session ends during substantial work and nothing was saved, the next brief says that the missing reasoning was not captured. The end event does not invent a handoff.
 
 What still depends on the agent:

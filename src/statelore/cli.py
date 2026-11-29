@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +40,7 @@ from statelore.installer import (
     rollback_install,
     save_pending_plan,
 )
-from statelore.lifecycle import attach_operational_notice, handle_hook, record_checkpoint
+from statelore.lifecycle import attach_operational_notice, disable_lifecycle, handle_hook, record_checkpoint
 from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.outline import format_outline_text, outline_file
 from statelore.paths import (
@@ -224,6 +225,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     doctor_p = sub.add_parser("doctor", help="Check the environment, skill, install manifest, and store.")
     doctor_p.set_defaults(func=cmd_doctor)
+
+    life = sub.add_parser("lifecycle", help="Disable lifecycle hooks without deleting memory.")
+    life_sub = life.add_subparsers(dest="lifecycle_command", required=True)
+    life_off = life_sub.add_parser("disable", help="Remove StateLore hook commands. Notes stay where they are.")
+    life_off.set_defaults(func=cmd_lifecycle_disable)
 
     hook_p = sub.add_parser("hook", help="Lifecycle adapter. Agents install this; it is not a memory command.")
     hook_p.add_argument("--app", required=True, choices=("codex", "cursor", "claude", "antigravity"))
@@ -495,7 +501,7 @@ def cmd_note(args: argparse.Namespace) -> int:
         allow_sensitive=args.allow_sensitive,
         force_supersede=args.force_supersede,
     )
-    record_checkpoint(compute_checkout_id(ctx.project_root))
+    record_checkpoint(compute_checkout_id(ctx.project_root), kind="note")
     _emit(args, f"Saved record {record.id} ({record.kind.value}, {record.confidence.value}).", record.to_dict())
     return 0
 
@@ -521,7 +527,7 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         body=args.body,
         allow_sensitive=args.allow_sensitive,
     )
-    record_checkpoint(compute_checkout_id(ctx.project_root))
+    record_checkpoint(compute_checkout_id(ctx.project_root), kind="handoff")
     _emit(args, f"Saved handoff {handoff.id} for task {handoff.task} ({handoff.status.value}).", handoff.to_dict())
     return 0
 
@@ -828,6 +834,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         f"store={'not created' if store_ok is None else ('ok' if store_ok else 'has errors')}: {ctx.store.root}",
         report["network_default"],
     ]
+    if os.environ.get("STATELORE_DISABLE_HOOKS") == "1":
+        lines.append("lifecycle hooks are disabled for this process")
+    error_file = get_config_dir() / "lifecycle" / "last-error.txt"
+    if error_file.is_file() and not error_file.is_symlink():
+        lines.append("lifecycle last error: statelore lifecycle disable, or delete the lifecycle error file")
     if problems:
         lines.append("problems:")
         lines.extend(f"- {problem}" for problem in problems)
@@ -835,6 +846,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         lines.append("No install drift or skill errors found.")
     _emit(args, "\n".join(lines), report)
     return 0 if not problems and store_ok is not False else 1
+
+
+def cmd_lifecycle_disable(args: argparse.Namespace) -> int:
+    """Remove installed hook commands. This does not delete notes or the skill."""
+    changed = disable_lifecycle(Path.home())
+    if changed:
+        text = "Removed StateLore lifecycle hooks from:\n" + "\n".join(changed)
+    else:
+        text = "No StateLore lifecycle hooks were installed. Memory was not changed."
+    _emit(args, text, {"removed": changed})
+    return 0
 
 
 def cmd_hook(args: argparse.Namespace) -> int:
