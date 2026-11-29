@@ -27,6 +27,14 @@ from statelore.security import (
 )
 from statelore.store import LoadError, MemoryStore
 
+
+def _with_store_origin(payload: dict[str, Any] | None, origin: str) -> dict[str, Any] | None:
+    """Attach the selected store origin. It is not a field stored in the record."""
+    if payload is None:
+        return None
+    return {**payload, "store_origin": origin}
+
+
 DEFAULT_BUDGET_CHARS = 6000
 DEFAULT_MAX_RECORDS = 12
 
@@ -84,7 +92,10 @@ class BriefResult:
             "head_sha": self.head_sha,
             "dirty_count": self.dirty_count,
             "handoff_status": self.handoff_status,
-            "matched_handoff": self.matched_handoff.to_dict() if self.matched_handoff else None,
+            "matched_handoff": _with_store_origin(
+                self.matched_handoff.to_dict() if self.matched_handoff else None,
+                self.store_origin,
+            ),
             "handoff_ancestry": (
                 {
                     "status": self.handoff_ancestry.status,
@@ -103,10 +114,13 @@ class BriefResult:
                     "checkout_id": h.checkout_id,
                     "updated_at": h.updated_at,
                     "next_step": h.next_step,
+                    "store_origin": self.store_origin,
                 }
                 for h in self.candidate_handoffs
             ],
-            "active_records": [r.to_dict() for r in self.active_records],
+            "active_records": [
+                {**record.to_dict(), "store_origin": self.store_origin} for record in self.active_records
+            ],
             "omitted_records_count": self.omitted_records_count,
             "conflicts": [
                 {
@@ -193,17 +207,28 @@ def _select_handoff(
 
 
 def _record_scan_text(record: KnowledgeRecord) -> str:
+    """Free-form fields a rendered record can expose, including secondary metadata."""
     return "\n".join(
         [
             record.title,
             record.body,
             record.topic or "",
+            record.scope,
             record.source or "",
+            record.agent or "",
+            record.branch or "",
+            record.retraction_reason or "",
             *record.evidence,
             *record.tags,
             *record.paths,
+            *record.conflicts_with,
         ]
     )
+
+
+def withheld_record_rules(record: KnowledgeRecord) -> list[str]:
+    """Return the shared withhold rules for one record. Empty means show it."""
+    return withhold_rules(_record_scan_text(record))
 
 
 def _handoff_scan_text(handoff: Handoff) -> str:
@@ -287,7 +312,7 @@ def build_brief(
     visible: list[KnowledgeRecord] = []
     hidden_count = 0
     for record in ranked:
-        rules = withhold_rules(_record_scan_text(record))
+        rules = withheld_record_rules(record)
         if rules:
             if len(withheld) < 8:
                 withheld.append(_withheld_label("record", record.id, rules))
@@ -298,7 +323,7 @@ def build_brief(
             visible.append(record)
     if hidden_count:
         withheld.append(f"{hidden_count} more records withheld")
-    omitted = max(0, sum(1 for record in ranked if not withhold_rules(_record_scan_text(record))) - len(visible))
+    omitted = max(0, sum(1 for record in ranked if not withheld_record_rules(record)) - len(visible))
 
     advisories: list[str] = list(withheld)
     stale_paths: list[str] = []
@@ -428,8 +453,9 @@ def format_brief_text(result: BriefResult) -> str:
             if result.handoff_ancestry
             else "unknown"
         )
+        origin_mark = " origin=approved" if result.store_origin == "approved" else ""
         ho_lines = [
-            f"## Active Handoff ({result.handoff_status})",
+            f"## Active Handoff ({result.handoff_status}){origin_mark}",
             f"- id: {ho.id} | task: {ho.task} | status: {ho.status.value} | updated: {ho.updated_at}",
             f"- provenance: {anc_str}",
             f"- summary: {ho.summary}",
@@ -449,9 +475,10 @@ def format_brief_text(result: BriefResult) -> str:
             "## Handoff Selection Required (AMBIGUOUS — parallel active tasks detected)",
             "Multiple open handoffs match this workspace. Do not guess; re-run with `--task <name>`:",
         ]
+        origin_mark = " origin=approved" if result.store_origin == "approved" else ""
         for cand in result.candidate_handoffs:
             lines.append(
-                f"- task={cand.task} ({cand.id}, {cand.status.value}, updated={cand.updated_at}): "
+                f"- task={cand.task} ({cand.id}, {cand.status.value}, updated={cand.updated_at}){origin_mark}: "
                 f"next={cand.next_step}"
             )
         sections.append("\n".join(lines))
@@ -459,10 +486,11 @@ def format_brief_text(result: BriefResult) -> str:
         lines = [
             "## Active Handoffs in Other Branches/Checkouts (not auto-selected)",
         ]
+        origin_mark = " origin=approved" if result.store_origin == "approved" else ""
         for cand in result.candidate_handoffs:
             lines.append(
                 f"- task={cand.task} ({cand.id}, branch={cand.branch or 'none'}, "
-                f"checkout={cand.checkout_id or 'unknown'}): next={cand.next_step}"
+                f"checkout={cand.checkout_id or 'unknown'}){origin_mark}: next={cand.next_step}"
             )
         sections.append("\n".join(lines))
     else:
@@ -477,6 +505,7 @@ def format_brief_text(result: BriefResult) -> str:
     rec_lines: list[str] = []
     shown = 0
     truncated = False
+    origin_mark = " origin=approved" if result.store_origin == "approved" else ""
     for rec in result.active_records:
         topic_part = f" topic={rec.topic}" if rec.topic else ""
         ev_part = f" | evidence: {rec.evidence[0]}" if rec.evidence else ""
@@ -486,7 +515,7 @@ def format_brief_text(result: BriefResult) -> str:
         body_part = f" — {snippet}" if snippet else ""
         line = (
             f"- [{rec.kind.value}/{rec.confidence.value}]{topic_part} "
-            f"({rec.id}): {rec.title}{body_part}{ev_part}"
+            f"({rec.id}){origin_mark}: {rec.title}{body_part}{ev_part}"
         )
         if len(line) + 1 > remaining and shown > 0:
             truncated = True

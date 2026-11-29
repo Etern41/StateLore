@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4 — 2026-11-29
+
+Search uses the same withhold rule as brief. A withheld search hit shows the id, status, kind, store origin, and rule names, not the title or body. `statelore get` still shows the record. Stored files are unchanged.
+
+Text briefs from an approved store mark each shown note and handoff with `origin=approved`. User-store lines stay as they were. JSON briefs, search, and get include the selected store origin. Origin names the directory in use. It does not grade the notes.
+
+A synthetic context-size comparison is in `docs/benchmarks/context-size.md`. At 82 stored records, rereading the notes was 15,475 `o200k_base` tokens and the brief that still held the planted decision was 213. A manual handoff of those facts was 53 tokens, and the skill text was 1,069. That is a tokenizer count, not a live model bill.
+
+`uv tool install statelore` is documented next to pipx.
+
 ## 0.1.3 — 2026-11-29
 
 Timestamps that affect which note or handoff is selected are compared as instants, including offsets and older ISO forms. A stamp far ahead of the clock no longer sorts first. `statelore check` reports `future_timestamp` and does not rewrite the file.

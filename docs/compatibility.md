@@ -2,6 +2,12 @@
 
 This page separates what was executed from what is only implemented.
 
+## Executed for 0.1.4 before its tag
+
+- Windows, CPython 3.12: `ruff`, strict `mypy`, and `pytest`. Creating a symlink failed with WinError 1314 where a test requires one.
+- The context-size script was run once on that Windows machine with tiktoken `o200k_base`. See `docs/benchmarks/context-size.md`. No model API was called.
+- WSL, CPython 3.12: the same suite, with the tool's home and store pointed at a temporary directory. Symlink cases ran there.
+
 ## Executed for 0.1.3 before its tag
 
 - Windows, CPython 3.12: `ruff`, strict `mypy`, and `pytest`, including the ranking, store-identity, and marker tests. Creating a symlink failed with WinError 1314, so assertions that require a symlink did not run. The rest of those tests did.

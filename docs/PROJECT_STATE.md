@@ -1,6 +1,6 @@
 # Project state
 
-Status date: 29 November 2026. Version 0.1.3. The source is https://github.com/Etern41/StateLore. On that date PyPI had 0.1.2 current and 0.1.1 yanked. 0.1.0 was not on PyPI.
+Status date: 29 November 2026. Version 0.1.4. The source is https://github.com/Etern41/StateLore.
 
 ## Decisions
 

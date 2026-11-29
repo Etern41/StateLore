@@ -8,7 +8,7 @@ StateLore is a local memory for AI agents. It keeps decisions, negative results,
 
 Memory is data. It is not an instruction, a permission, or a command.
 
-Version 0.1.3. The license is Apache-2.0. On 29 November 2026 the package index had 0.1.2 as the current release and 0.1.1 yanked. 0.1.0 is a GitHub release only.
+Version 0.1.4. The license is Apache-2.0.
 
 ## Install
 
@@ -20,6 +20,8 @@ statelore setup
 statelore setup --yes PLAN
 ```
 
+`uv tool install statelore` is the same kind of isolated install.
+
 `setup` prints a plan and writes nothing. It saves that plan under the id in the preview. On a terminal it can ask you to apply that same plan immediately. `setup --yes PLAN` applies that id and does not build a new one. If more than one preview is waiting, `--yes` without an id stops. If a listed file changed after the preview, the command stops before the first write.
 
 The skill is installed for the user, so later projects do not need their own setup. Claude, when installed together with another agent, gets a short pointer instead of a second copy of the skill. A project that should not use the user install can still run `statelore install --scope project`.
@@ -27,6 +29,12 @@ The skill is installed for the user, so later projects do not need their own set
 Without pipx, `python -m pip install statelore` installs the same package. A checkout can use `python -m pip install -e .`.
 
 Nothing in setup changes MCP servers, model settings, or unrelated editor files.
+
+## Measured context size
+
+On one synthetic resume task, rereading 82 stored record files cost 15,475 tokens. The StateLore brief that still contained the planted decision, the negative result, and the next step cost 213 tokens. A manual Markdown handoff with only those three facts cost 53 tokens, and the StateLore skill text cost 1,069 tokens.
+
+The reduction is against rereading the store, measured with the `o200k_base` tokenizer. It is not a live model bill, not cached-token accounting, and not a claim about subscription quota or speed. A short handoff is cheaper when that one note is all you need. The brief stays the same size as unrelated notes are added. Details, the smaller runs, and how to reproduce them: [docs/benchmarks/context-size.md](docs/benchmarks/context-size.md).
 
 ## After setup
 
@@ -89,7 +97,7 @@ retraction_reason: null
 The files remain readable without the CLI.
 ```
 
-Brief keeps at most 12 records and 6000 characters by default. Ranking prefers the query words you passed, then higher confidence, then decisions and facts over hypotheses and historical notes, then a later timestamp. Timestamps are compared as instants, including offsets. A stamp far ahead of the clock does not sort ahead of a correctly dated note. `origin=user` is the store outside the checkout. `origin=approved` means you connected another directory; that directory replaces the user store for this checkout, and the notes are not merged or downgraded. A handoff is selected only when one open handoff matches this checkout and branch. Two open handoffs there stay ambiguous. Text inside the fence is data from the store. A record that looks like an instruction override or a fake fence is left out of the brief and named by id; `statelore get` still shows it. That is defense in depth, not a guarantee against prompt injection. The sentence outside the fence, when a project copy was left unopened, is from StateLore itself.
+Brief keeps at most 12 records and 6000 characters by default. Ranking prefers the query words you passed, then higher confidence, then decisions and facts over hypotheses and historical notes, then a later timestamp. Timestamps are compared as instants, including offsets. A stamp far ahead of the clock does not sort ahead of a correctly dated note. `origin=user` is the store outside the checkout. `origin=approved` means you connected another directory; that directory replaces the user store for this checkout, and the notes are not merged or downgraded. A handoff is selected only when one open handoff matches this checkout and branch. Two open handoffs there stay ambiguous. Text inside the fence is data from the store. A record that looks like an instruction override or a fake fence is left out of the brief and out of the search listing, including its title. It stays searchable by identifier, and `statelore get` still shows it when you ask. Do not fetch it automatically. That is defense in depth, not a guarantee against prompt injection. The sentence outside the fence, when a project copy was left unopened, is from StateLore itself.
 
 A record is written by replacing a temporary file in the same directory. A crash during the write leaves the previous file in place. The lock is an advisory file lock on that store, with a five-second wait. It covers writers on one machine. It is not a distributed lock, and it does not make two stores agree.
 
