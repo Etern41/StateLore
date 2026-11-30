@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from statelore.errors import NotFoundError, SecurityError, UsageError
+from statelore.safe_fs import ensure_within_root, read_regular_text
 from statelore.security import neutralize_boundary_markers
 
 MAX_OUTLINE_BYTES = 2 * 1024 * 1024  # 2 MiB
@@ -164,26 +165,16 @@ def outline_file(
         candidate = raw if raw.is_absolute() else (root_resolved / raw)
         if candidate.is_symlink():
             raise SecurityError(f"Refusing to outline a symlink: {path}")
-        target = candidate.resolve()
-        if not target.is_relative_to(root_resolved):
-            raise SecurityError(f"Outline path escapes workspace {root_resolved}: {target}")
+        target = ensure_within_root(root_resolved, candidate, canonical_root=True)
     else:
-        target = raw.resolve()
+        target = raw.absolute()
     if not target.exists():
         raise NotFoundError(f"File not found: {path}")
     if not target.is_file():
         raise UsageError(f"Outline target must be a regular file: {path}")
-    size = target.stat().st_size
-    if size > MAX_OUTLINE_BYTES:
-        raise SecurityError(f"File exceeds outline size cap ({MAX_OUTLINE_BYTES} bytes): {path}")
-
-    raw_bytes = target.read_bytes()
-    if b"\x00" in raw_bytes[:8192]:
+    text = read_regular_text(target, max_bytes=MAX_OUTLINE_BYTES)
+    if "\x00" in text[:8192]:
         raise UsageError(f"Binary file cannot be outlined: {path}")
-    try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise UsageError(f"File is not valid UTF-8: {path}") from exc
 
     lines = text.splitlines()
     suffix = target.suffix.lower()

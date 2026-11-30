@@ -475,3 +475,12 @@ def test_note_body_refuses_a_symlink_inside_the_workspace(tmp_path: Path, monkey
     assert main(args) == 3
     project_id, store_dir, _ = resolve_project_store_dir(workspace)
     assert not MemoryStore(store_dir, project_id).load_snapshot().records
+
+
+def test_oversize_git_status_is_unknown_instead_of_clean(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("statelore.git_info._MAX_STATUS_BYTES", 32, raising=False)
+    for index in range(5):
+        (repo / f"untracked-file-{index}.txt").touch()
+    state = inspect_git(repo)
+    assert state.is_repo and not state.identity_uncertain
+    assert not state.dirty_known

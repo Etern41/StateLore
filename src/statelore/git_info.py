@@ -10,13 +10,18 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from statelore.errors import SecurityError
 
 _GIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+_MAX_METADATA_BYTES = 128 * 1024
+_MAX_STATUS_BYTES = 8 * 1024 * 1024
 
 
 def validate_git_sha(value: str | None) -> str | None:
@@ -62,20 +67,42 @@ def _run_git(cwd: Path, args: list[str], *, timeout: float = 5.0) -> subprocess.
     executable = shutil.which("git")
     if executable is None or not Path(executable).is_absolute() or Path(executable).is_relative_to(cwd):
         return None
+    argv = [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", *args]
+    stdout_cap = _MAX_STATUS_BYTES if args and args[0] == "status" else _MAX_METADATA_BYTES
+    deadline = time.monotonic() + timeout
     try:
-        return subprocess.run(
-            [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
+        process = subprocess.Popen(
+            argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"},
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return None
+    output: dict[str, bytes] = {}
+
+    def capture(label: str, pipe: IO[bytes], limit: int) -> None:
+        with pipe, suppress(OSError):
+            output[label] = pipe.read(limit + 1)
+
+    readers = []
+    for label, pipe, limit in (("stdout", process.stdout, stdout_cap), ("stderr", process.stderr, _MAX_METADATA_BYTES)):
+        if pipe is not None:
+            reader = threading.Thread(target=capture, args=(label, pipe, limit), daemon=True)
+            readers.append(reader)
+            reader.start()
+    try:
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        with suppress(OSError, subprocess.TimeoutExpired):
+            process.kill()
+            process.wait(timeout=0.2)
+        return None
+    for reader in readers:
+        reader.join(timeout=max(0, deadline - time.monotonic()))
+    stdout = output.get("stdout")
+    stderr = output.get("stderr")
+    if stdout is None or stderr is None or len(stdout) > stdout_cap or len(stderr) > _MAX_METADATA_BYTES:
+        return None
+    return subprocess.CompletedProcess(argv, code, stdout.decode("utf-8", errors="replace"), stderr.decode("utf-8", errors="replace"))
 
 
 def inspect_git(workspace: Path, *, identity_only: bool = False, include_dirty: bool = True, timeout: float = 5.0) -> GitState:
