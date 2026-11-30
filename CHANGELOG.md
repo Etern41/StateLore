@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0rc2
+
+- Recover a task's current linked records, including effective replacements and connected conflicts. Combine recovery and targeted recall with `brief --task ... --query ...`.
+- Fit complete handoff and knowledge blocks within serialized budgets. Keep blocked status attached to handoff details and report omissions.
+- Reconcile archive identities consistently across readers, mutations and export. Withhold affected live knowledge when an unreadable archive obscures retirement history.
+- Preserve branch scope for `handoff --no-git` and report unknown commit applicability separately from missing commits.
+- Distinguish normal stops, confirmed interruptions, unknown outcomes and saved task checkpoints. Report host configuration hints separately from PATH launchers.
+
 ## 0.3.0rc1 — 2026-11-30
 
 - Compile smaller recovery briefs around the current handoff and its record IDs. Preserve conflict and omission signals within the text and JSON budgets.

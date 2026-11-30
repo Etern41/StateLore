@@ -146,7 +146,7 @@ def _manifest_index(manifest: dict[str, Any] | None) -> dict[str, dict[str, Any]
 
 
 def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str, Any]:
-    """Report OS, Git, and which known agent directories exist. Does not scan the home tree."""
+    """Find host configuration and PATH hints without launching any host."""
     home_dir = (home or Path.home()).resolve()
     ws = workspace.expanduser().resolve()
     git_state = inspect_git(ws, include_dirty=False)
@@ -167,19 +167,28 @@ def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str
         codex_profile = codex_profile_dir(home_dir)
     except UsageError:
         codex_profile = None
-    present = {
+    config_hints = {
         "codex": (codex_profile is not None and is_dir(codex_profile)) or is_dir(ws / ".codex"),
         "cursor": is_dir(home_dir / ".cursor") or is_dir(ws / ".cursor"),
         "claude": is_dir(home_dir / ".claude") or is_dir(ws / ".claude") or is_file(ws / "CLAUDE.md"),
-        "antigravity": is_dir(home_dir / ".gemini") or is_dir(home_dir / ".antigravity") or is_dir(ws / ".antigravity"),
+        "antigravity": (
+            any(is_dir(home_dir / ".gemini" / name) for name in ("antigravity", "antigravity-cli", "antigravity-ide"))
+            or is_dir(home_dir / ".antigravity") or is_dir(ws / ".antigravity")
+        ),
+        "gemini": (
+            is_file(home_dir / ".gemini" / "settings.json") or is_file(ws / ".gemini" / "settings.json")
+            or is_file(ws / "GEMINI.md")
+        ),
     }
     commands = {
-        "codex": ("codex",), "cursor": ("cursor", "cursor-agent"), "claude": ("claude",), "antigravity": ("agy", "antigravity"),
+        "codex": ("codex",), "cursor": ("cursor", "agent", "cursor-agent"), "claude": ("claude",),
+        "antigravity": ("agy", "antigravity"), "gemini": ("gemini",),
     }
-    runtime = {}
-    for app, names in commands.items():
-        runtime[app] = any(Path(path).is_absolute() and not Path(path).is_relative_to(ws) for path in map(shutil.which, names) if path)
-    recommended = ["generic", *[name for name, found in present.items() if found or runtime[name]]]
+    runtime_commands = {
+        app: [name for name in names if _has_host_command(name, ws, home_dir)] for app, names in commands.items()
+    }
+    runtime = {name: bool(found) for name, found in runtime_commands.items()}
+    recommended = ["generic", *[name for name in KNOWN_TARGETS if runtime.get(name)]]
     return {
         "os": detect_os_kind(),
         "python": platform.python_version(),
@@ -190,15 +199,42 @@ def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str
             "branch": git_state.branch,
             "head_sha": git_state.head_sha,
         },
-        "agents_present": present,
+        "agents_present": runtime,
+        "config_hints": config_hints,
         "runtime_on_path": runtime,
+        "runtime_commands": runtime_commands,
         "recommended_targets": recommended,
         "limitations": [
-            "Detection checks known config roots and executable discovery on PATH without running host commands.",
+            "Config paths and PATH launcher names are hints. Actual installation, sign-in, and live behavior require host checks.",
             "Cloud or sandboxed agents are not given this machine's memory automatically.",
             "Lifecycle hooks follow the documented user-level files. A file on disk is not proof an application loaded it.",
         ],
     }
+
+
+def _has_host_command(name: str, workspace: Path, home: Path) -> bool:
+    found = shutil.which(name)
+    if found is None:
+        return False
+    launcher = Path(found)
+    if not launcher.is_absolute() or launcher.is_relative_to(workspace):
+        return False
+    try:
+        target = launcher.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    if target.is_relative_to(workspace) or not target.is_file():
+        return False
+    if name != "agent":
+        return True
+    # The POSIX installer symlinks agent to cursor-agent. Windows copies the alias.
+    return (
+        target.stem.casefold() == "cursor-agent"
+        and target.is_relative_to(home / ".local" / "share" / "cursor-agent" / "versions")
+    ) or (
+        target.stem.casefold() in {"agent", "cursor-agent"}
+        and target.is_relative_to(home / "AppData" / "Local" / "cursor-agent")
+    )
 
 
 def parse_targets(raw: str | None, detected: dict[str, Any]) -> list[str]:

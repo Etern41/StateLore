@@ -18,7 +18,7 @@ statelore install --scope project --targets generic,cursor
 statelore install --scope project --targets generic,cursor --yes PLAN
 ```
 
-`--targets auto` starts with `generic` and suggests other targets from well-known configuration paths. Codex, Cursor, and Claude use their corresponding home or project directories. Claude also checks project `CLAUDE.md`. Antigravity checks `~/.gemini`, `~/.antigravity`, and project `.antigravity`. Each path is a detection hint. Review the preview for the hosts you use and pass an explicit `--targets` list to select them yourself. See [host evidence](compatibility.md#host-evidence) for binary and live-session checks.
+`--targets auto` starts with `generic` and suggests supported targets whose launchers it finds on `PATH`. Doctor lists configuration hints separately, including Gemini CLI and Antigravity-specific paths under `~/.gemini`. These checks do not launch the hosts or establish sign-in or live behavior. Review the preview and use an explicit `--targets` list for desktop hosts whose launchers are outside `PATH`. See [host evidence](compatibility.md#host-evidence) for verified versions and sessions.
 
 ## What gets written
 

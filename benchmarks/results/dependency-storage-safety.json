@@ -1,0 +1,21 @@
+{
+  "sqlite_prototype_sha256": "715f088a9c86be02b4078d9992f5ab4af0cab0f8a56ff997fe5e9b1ab10d27df",
+  "sqlite_version": "3.49.1",
+  "fts5": true,
+  "journal_mode": "delete",
+  "cases": {
+    "zero_byte_existing_database": {
+      "next_write": "accepted",
+      "readable_ids_after_write": [
+        "rec-later"
+      ]
+    },
+    "replacement_database_same_project": "accepted",
+    "valid_legacy_archive_lineage": {
+      "markdown_effective_status": "superseded",
+      "sqlite_import": "ConflictError"
+    },
+    "current_export_handoff_scope_change": "accepted",
+    "nonexistent_markdown_source": "accepted"
+  }
+}

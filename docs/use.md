@@ -4,6 +4,8 @@ Run commands from the project directory, or pass `--workspace`. Add `--format js
 
 A supported lifecycle hook can remind the agent to recover a brief. The skill calls the CLI to save important findings and unfinished work during the same turn. Closing a session preserves only checkpoints already written.
 
+A normal `Stop` records the end of a turn. A saved note records knowledge, while a handoff records the state of a task and can mark it completed. The brief flags a confirmed interruption without a saved handoff as `interrupted`. When a terminal event is missing or its outcome is ambiguous, it reports `unknown` and asks the agent to check the workspace. Handoff scope and knowledge trust still apply.
+
 ## Records
 
 ```bash
@@ -81,7 +83,9 @@ The brief budget counts rendered Unicode characters, including JSON formatting a
 
 `export` writes JSON or a directory of Markdown. JSON replaces a regular file at the path you give. A Markdown directory export refuses a destination that already exists and is not empty. A symlink at the destination is refused.
 
-`--no-git` on `note` and `handoff` skips recording the current commit and branch. The workspace can still be a Git repository; the record simply does not claim a commit.
+`--no-git` on `note` omits the current commit and branch. On `handoff`, it omits the revision and working tree provenance. The branch still isolates the task. A handoff with unknown revision applicability reports `no_recorded_sha`. Older handoffs saved without branch scope in a Git checkout can be inspected with `get <id>` and saved again after verifying the intended branch.
+
+`brief --task <slug> --query <terms>` keeps the matching task's links alongside targeted recall. Applicable replacements can carry the task into a newer revision of its knowledge. Conflict groups and related topics and paths are evaluated on each fresh snapshot. `related_unavailable` counts invalid or withheld links. `related_omitted` counts available linked records excluded by output limits. A branch record can override a project record within its branch while preserving the original for other branches.
 
 ## Outline and run
 

@@ -1,0 +1,150 @@
+{
+  "compiler_sha256": "f633f334ff37f18ce3ea770eb30bdf1e5381e73c0ea30a92b3be3538fa340c95",
+  "scope": "Pure compile and validated in-process memo after loading the full snapshot. Disk and CLI startup excluded.",
+  "scales": [
+    {
+      "count_before_conflict": 1000,
+      "uncached_compile": {
+        "summary": {
+          "n": 7,
+          "p50_ms": 4.366700013633817,
+          "p95_ms": 4.663600004278123,
+          "mad_ms": 0.015900004655122757,
+          "min_ms": 4.322400025557727,
+          "max_ms": 4.663600004278123
+        },
+        "raw": [
+          {
+            "wall_ms": 4.663600004278123
+          },
+          {
+            "wall_ms": 4.371799994260073
+          },
+          {
+            "wall_ms": 4.351200012024492
+          },
+          {
+            "wall_ms": 4.397700016852468
+          },
+          {
+            "wall_ms": 4.366700013633817
+          },
+          {
+            "wall_ms": 4.350800008978695
+          },
+          {
+            "wall_ms": 4.322400025557727
+          }
+        ]
+      },
+      "view_hit_after_checking_complete_snapshot": {
+        "summary": {
+          "n": 7,
+          "p50_ms": 3.8462000084109604,
+          "p95_ms": 6.1095000128261745,
+          "mad_ms": 0.06280001252889633,
+          "min_ms": 3.7342000287026167,
+          "max_ms": 6.1095000128261745
+        },
+        "raw": [
+          {
+            "wall_ms": 3.9659999893046916
+          },
+          {
+            "wall_ms": 3.8927000132389367
+          },
+          {
+            "wall_ms": 3.783399995882064
+          },
+          {
+            "wall_ms": 3.8462000084109604
+          },
+          {
+            "wall_ms": 3.811799979303032
+          },
+          {
+            "wall_ms": 3.7342000287026167
+          },
+          {
+            "wall_ms": 6.1095000128261745
+          }
+        ]
+      },
+      "blindly_retained_view_misses_new_conflict": true,
+      "positive_id_lookup_misses_new_conflict": true,
+      "digest_changes_when_unseen_conflict_is_added": true
+    },
+    {
+      "count_before_conflict": 10000,
+      "uncached_compile": {
+        "summary": {
+          "n": 7,
+          "p50_ms": 33.43390004010871,
+          "p95_ms": 37.280699994880706,
+          "mad_ms": 0.9988000383600593,
+          "min_ms": 32.43510000174865,
+          "max_ms": 37.280699994880706
+        },
+        "raw": [
+          {
+            "wall_ms": 37.13049995712936
+          },
+          {
+            "wall_ms": 32.73810003884137
+          },
+          {
+            "wall_ms": 33.43390004010871
+          },
+          {
+            "wall_ms": 36.48599999723956
+          },
+          {
+            "wall_ms": 32.62500005075708
+          },
+          {
+            "wall_ms": 37.280699994880706
+          },
+          {
+            "wall_ms": 32.43510000174865
+          }
+        ]
+      },
+      "view_hit_after_checking_complete_snapshot": {
+        "summary": {
+          "n": 7,
+          "p50_ms": 50.26499996893108,
+          "p95_ms": 53.06420003762469,
+          "mad_ms": 1.5895000542514026,
+          "min_ms": 44.6543000289239,
+          "max_ms": 53.06420003762469
+        },
+        "raw": [
+          {
+            "wall_ms": 51.85450002318248
+          },
+          {
+            "wall_ms": 44.792699976824224
+          },
+          {
+            "wall_ms": 50.26499996893108
+          },
+          {
+            "wall_ms": 53.06420003762469
+          },
+          {
+            "wall_ms": 44.6543000289239
+          },
+          {
+            "wall_ms": 48.87689999304712
+          },
+          {
+            "wall_ms": 51.50649999268353
+          }
+        ]
+      },
+      "blindly_retained_view_misses_new_conflict": true,
+      "positive_id_lookup_misses_new_conflict": true,
+      "digest_changes_when_unseen_conflict_is_added": true
+    }
+  ]
+}

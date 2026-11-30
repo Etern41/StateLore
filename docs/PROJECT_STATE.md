@@ -1,6 +1,13 @@
 # Project state
 
-Status date 2026-11-30. The last published release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. Its CI and release workflows passed and PyPI lists that version. This checkout prepares local candidate `0.3.0rc1`.
+The last published release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. The starting candidate for the dependency-aware compiler is `54da77d732a9182d2100a98237366e68a0b33708` (`0.3.0rc1`). Its exact CI and live evidence are preserved separately. [RC1 qualification](benchmarks/rc1-qualification.md)
+
+## Dependency-aware compiler
+
+- Stabilized baseline `0ca9bd31e7fa6934677650e6237085f2c5c82ddb` fixes serialized brief admission, archive identity and unreadable retirement history, Git applicability, lifecycle boundaries, and host detection. The exact archive passed 142 tests on Windows and all 144 in WSL. Windows skipped the symlink and case-distinct filename tests.
+- Gate S keeps canonical Markdown for the runtime. Strict projection retained manual-edit freshness and slowed fresh recovery. Canonical SQLite accelerated matched recovery and writes on isolated copies. It failed the storage replacement and legacy migration gates. [Comparison and decision](benchmarks/dependency-storage.md)
+- The compiler resolves explicit links to currently applicable replacements and expands their conflict groups on a fresh snapshot. A positive-ID read missed an inserted conflict in the ablation. Confirming a memo hit against the complete snapshot cost more than compiling at 10,000 records. [Task-view observations](../benchmarks/results/dependency-views.json)
+- Apply the supported-host qualification and build the candidate at the chosen revision. Real-store migration, a changed default storage contract, and publication require separate owner decisions.
 
 ## Decisions and evidence
 

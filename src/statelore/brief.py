@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
@@ -79,9 +81,12 @@ class BriefResult:
     store_notice: str | None = None
     store_origin: str = "user"
     operational_notice: str | None = None
+    operational_status: str | None = None
     withheld: list[str] = field(default_factory=list)
     withheld_count: int = 0
     related_unavailable: int = 0
+    related_omitted: int = 0
+    related_ids: set[str] = field(default_factory=set)
     dirty_known: bool = True
 
     def conflicting_ids(self) -> set[str]:
@@ -94,6 +99,7 @@ class BriefResult:
             "untrusted_data_notice": _DATA_NOTICE,
             "store_notice": self.store_notice,
             "operational_notice": self.operational_notice,
+            "operational_status": self.operational_status,
             "project_id": self.project_id,
             "store_path": self.store_path,
             "workspace_root": self.workspace_root,
@@ -155,6 +161,7 @@ class BriefResult:
             "store_origin": self.store_origin,
             "withheld": list(self.withheld),
             "related_unavailable": self.related_unavailable,
+            "related_omitted": self.related_omitted,
         }
 
 
@@ -185,34 +192,17 @@ def _select_handoff(
 
     if task is not None:
         clean_task = validate_safe_slug(task, field_name="task")
-        task_matches = [h for h in active if h.task == clean_task]
-        if not task_matches:
+        considered = [h for h in active if h.task == clean_task]
+        if not considered:
             return "none", None, None, active[:5]
-        # Narrow to current checkout/branch if multiple checkouts share the task name
-        scoped = [
-            h
-            for h in task_matches
-            if h.checkout_id == checkout_id and (not git_state.is_repo or h.branch == git_state.branch)
-        ]
-        if len(scoped) == 1:
-            chosen = scoped[0]
-            anc = check_commit_ancestry(git_state, chosen.head_sha)
-            status = "stale" if anc.status in {"diverged", "missing_commit", "git_unavailable"} else "matched"
-            return status, chosen, anc, []
-        if len(scoped) > 1:
-            return "ambiguous", None, None, scoped
-        # The task exists, but only on another branch or checkout. Do not import it silently.
-        return "other_scope_only", None, None, task_matches
-
-    # No explicit --task: match current checkout + branch strictly
-    if git_state.is_repo:
-        exact_scope = [
-            h
-            for h in active
-            if h.checkout_id == checkout_id and h.branch == git_state.branch
-        ]
     else:
-        exact_scope = [h for h in active if h.checkout_id == checkout_id]
+        considered = active
+
+    # A branchless legacy handoff cannot establish applicability in a Git checkout.
+    exact_scope = [
+        h for h in considered
+        if not git_state.identity_uncertain and h.checkout_id == checkout_id and h.branch == git_state.branch
+    ]
 
     if len(exact_scope) == 1:
         chosen = exact_scope[0]
@@ -225,7 +215,7 @@ def _select_handoff(
         return "ambiguous", None, None, exact_scope
 
     # Active handoffs exist only on other branches or worktrees/checkouts
-    return "other_scope_only", None, None, active[:6]
+    return "other_scope_only", None, None, considered if task is not None else considered[:6]
 
 
 def _record_scan_text(record: KnowledgeRecord) -> str:
@@ -290,6 +280,33 @@ def _check_referenced_paths(workspace_root: Path, paths: list[str], label: str) 
     return warnings
 
 
+def _conflict_closure(
+    seeds: set[str], active_ids: set[str], notices: list[ConflictNotice], visible: Callable[[str], bool] | None = None,
+) -> set[str]:
+    groups: dict[str, list[int]] = defaultdict(list)
+    for group, notice in enumerate(notices):
+        for item_id in notice.record_ids:
+            if item_id in active_ids:
+                groups[item_id].append(group)
+
+    reached = {item_id for item_id in seeds if visible is None or visible(item_id)}
+    participants: set[str] = set()
+    pending = deque(reached)
+    visited_groups: set[int] = set()
+    while pending:
+        for group in groups.get(pending.popleft(), ()):
+            if group in visited_groups:
+                continue
+            visited_groups.add(group)
+            for item_id in notices[group].record_ids:
+                if item_id in active_ids and (visible is None or visible(item_id)):
+                    participants.add(item_id)
+                    if item_id not in reached:
+                        reached.add(item_id)
+                        pending.append(item_id)
+    return participants
+
+
 def build_brief(
     store: MemoryStore,
     workspace_root: Path,
@@ -305,8 +322,13 @@ def build_brief(
     gs = git_state if git_state is not None else inspect_git(resolved_ws)
     checkout_id = compute_checkout_id(resolved_ws)
 
-    snap = store.load_snapshot(include_archived=False)
-    graph = analyze_records(snap.records)
+    snap = store.load_snapshot(include_archived=True)
+    # Apply branch scope before resolving edges. Archive IDs keep valid links
+    # addressable without contributing retired candidates to retrieval.
+    graph = analyze_records([
+        record for record in (*snap.records, *snap.archived_records)
+        if record.scope != "branch" or record.branch == gs.branch
+    ])
 
     ho_status, matched_ho, ho_anc, candidates = _select_handoff(
         snap.handoffs,
@@ -323,21 +345,49 @@ def build_brief(
             ho_anc = None
             ho_status = "withheld"
 
-    related = tuple(dict.fromkeys(matched_ho.related_records)) if matched_ho and ho_status == "matched" else ()
-    related_order = {record_id: len(related) - index for index, record_id in enumerate(related)}
-    task_paths = set(matched_ho.paths) if matched_ho and ho_status == "matched" else set()
-    active = [rec for rec in graph.active_records if rec.scope != "branch" or rec.branch == gs.branch]
-    associated = {
-        rec.id for rec in active if matched_ho and ho_status == "matched"
-        and (rec.id in related_order or rec.topic == matched_ho.task or task_paths.intersection(rec.paths))
-    }
+    active = graph.active_records
+    related_targets: dict[str, str] = {}
+    related_order: dict[str, int] = {}
+    associated: set[str] = set()
+    conflicts_for_task: set[str] = set()
+    checked_rules: dict[str, list[str]] = {}
+    if matched_ho and ho_status == "matched":
+        by_id = {record.id: record for record in active}
+
+        def dependency_visible(item_id: str) -> bool:
+            if item_id not in checked_rules:
+                checked_rules[item_id] = withheld_record_rules(by_id[item_id])
+            return not checked_rules[item_id]
+
+        related = tuple(dict.fromkeys(matched_ho.related_records))
+        task_paths = set(matched_ho.paths)
+        task_topics = {matched_ho.task}
+        for index, original in enumerate(related):
+            resolved_id = graph.superseded_by.get(original, original)
+            related_targets[original] = resolved_id
+            if resolved_id not in by_id:
+                continue
+            related_order.setdefault(resolved_id, len(related) - index)
+            if dependency_visible(resolved_id):
+                linked = by_id[resolved_id]
+                task_paths.update(linked.paths)
+                if linked.topic:
+                    task_topics.add(linked.topic)
+        associated = {
+            record.id for record in active
+            if record.id in related_order or record.topic in task_topics or task_paths.intersection(record.paths)
+        }
+        if associated and graph.conflicts:
+            conflicts_for_task = _conflict_closure(associated, set(by_id), graph.conflicts, dependency_visible)
+            associated.update(conflicts_for_task)
     terms = query_terms(query)
     scores = {rec.id: lexical_score(rec, terms) for rec in active} if terms else {}
 
-    def record_score(rec: KnowledgeRecord) -> tuple[int, bool, int, int, bool, int, int, float, str]:
+    def record_score(rec: KnowledgeRecord) -> tuple[int, bool, bool, int, int, bool, int, int, float, str]:
         branch_bonus = 1 if (gs.branch and rec.branch == gs.branch) else 0
         return (
             related_order.get(rec.id, 0),
+            rec.id in conflicts_for_task,
             *scores.get(rec.id, (False, 0, 0)),
             rec.id in associated,
             CONFIDENCE_RANK[rec.confidence],
@@ -347,11 +397,11 @@ def build_brief(
         )
 
     if terms:
-        active = [rec for rec in active if rec.id in related_order or scores[rec.id][1]]
-    elif associated or related_order:
+        active = [rec for rec in active if rec.id in associated or scores[rec.id][1]]
+    elif associated or related_targets:
         active = [rec for rec in active if rec.id in associated or (rec.kind == RecordKind.DECISION and rec.scope == "project")]
     ranked = sorted(active, key=record_score, reverse=True)
-    if not (terms or associated or related_order):
+    if not (terms or associated or related_targets):
         # Older handoffs can have no associations. Keep durable results discoverable.
         reserved: list[KnowledgeRecord] = []
         for kind in (RecordKind.DECISION, RecordKind.NEGATIVE_RESULT, RecordKind.ERROR):
@@ -365,9 +415,11 @@ def build_brief(
     visible: list[KnowledgeRecord] = []
     hidden_count = 0
     eligible_count = 0
-    visible_related: set[str] = set()
+    eligible_related: set[str] = set()
     for record in ranked:
-        rules = withheld_record_rules(record)
+        rules = checked_rules.get(record.id)
+        if rules is None:
+            rules = withheld_record_rules(record)
         if rules:
             if len(withheld) < 8:
                 withheld.append(_withheld_label("record", record.id, rules))
@@ -376,7 +428,7 @@ def build_brief(
             continue
         eligible_count += 1
         if record.id in related_order:
-            visible_related.add(record.id)
+            eligible_related.add(record.id)
         if len(visible) < max(0, max_records):
             visible.append(record)
     if hidden_count:
@@ -457,7 +509,9 @@ def build_brief(
         budget_chars=max(500, max_chars),
         withheld=withheld,
         withheld_count=len(withheld) + max(0, hidden_count - 1),
-        related_unavailable=len(related_order) - len(visible_related) if matched_ho else 0,
+        related_unavailable=sum(target not in eligible_related for target in related_targets.values()),
+        related_omitted=len(eligible_related - {record.id for record in visible}),
+        related_ids=eligible_related,
         dirty_known=gs.dirty_known,
     )
 
@@ -472,30 +526,53 @@ def _diagnostic_counts(result: BriefResult) -> dict[str, int | bool]:
         "advisories": len(result.security_advisories),
         "candidates": len(result.candidate_handoffs),
         "store_notice": bool(result.store_notice),
-        "interrupted": bool(result.operational_notice),
+        "interrupted": result.operational_status == "interrupted",
     }
     return {key: value for key, value in counts.items() if value}
+
+
+_HANDOFF_GROUPS = ("next_step", "risks", "open_work", "evidence", "summary", "achieved")
+
+
+def _brief_status(result: BriefResult) -> str:
+    state = f"StateLore Brief | handoff={result.handoff_status} | origin={result.store_origin}"
+    if result.handoff_ancestry:
+        state += f" | provenance: {result.handoff_ancestry.status}"
+    elif result.matched_handoff is not None:
+        state += " | provenance: unknown"
+    if result.operational_status:
+        state += f" | operational_status={result.operational_status}"
+    return state
 
 
 def format_brief_text(result: BriefResult) -> str:
     """Render complete context blocks within the budget, including the CLI newline."""
     budget = result.budget_chars
+    status = _brief_status(result)
     counts = _diagnostic_counts(result)
-    state = f"StateLore Brief | handoff={result.handoff_status} | origin={result.store_origin}"
+    state = status
     if counts:
         state += "\n" + " | ".join(f"{key}={value}" for key, value in counts.items())
     sections = [state]
     outside: list[str] = []
-    fallback = "Details omitted. Use statelore brief --task, search or check to narrow the context."
+    fallback = "Details omitted. Use statelore search or check."
+    omitted = result.omitted_records_count + len(result.active_records)
+    related_omitted = result.related_omitted
+    all_related_omitted = related_omitted + sum(record.id in result.related_ids for record in result.active_records)
+    related_reserve = len(f"Related knowledge omitted: {all_related_omitted}.") + 2 if all_related_omitted else 0
     size = len(wrap_untrusted_memory(state)) + 1
 
-    def output() -> str:
-        return "\n\n".join([*outside, wrap_untrusted_memory("\n\n".join(sections))])
+    def omitted_line() -> str:
+        return f"{omitted} knowledge records omitted." if omitted else ""
 
     def add(block: str, *, exterior: bool = False) -> bool:
         nonlocal size
-        safe_block = neutralize_boundary_markers(block)
-        if size + len(safe_block) + len(fallback) + 4 > budget:
+        safe_block = neutralize_boundary_markers(block).strip("\n")
+        # An attempted block can create an omission. Reserve room to report it.
+        reserve = len(fallback) + 2 + related_reserve
+        if omitted:
+            reserve += len(omitted_line()) + 2
+        if size + len(safe_block) + 2 + reserve > budget:
             result.truncated = True
             return False
         (outside if exterior else sections).append(safe_block)
@@ -503,16 +580,21 @@ def format_brief_text(result: BriefResult) -> str:
         return True
 
     handoff = result.matched_handoff
+    omitted_handoff: list[str] = []
     if handoff is not None:
-        provenance = result.handoff_ancestry.status if result.handoff_ancestry else "unknown"
         origin = " origin=approved" if result.store_origin == "approved" else ""
-        section = (
+        if add(
             f"## Active Handoff ({result.handoff_status}){origin}\n"
-            f"- id: {handoff.id} | task: {handoff.task} | status: {handoff.status.value}\n"
-            f"- provenance: {provenance}\n- summary: {handoff.summary}\n- next_step: {handoff.next_step}"
-        )
-        if not add(section):
-            add(f"Handoff details exceed budget. task={handoff.task} id={handoff.id}")
+            f"- id: {handoff.id} | task: {handoff.task} | status: {handoff.status.value}"
+        ):
+            for key in _HANDOFF_GROUPS:
+                value = getattr(handoff, key)
+                if value:
+                    block = f"- {key}: {value}" if isinstance(value, str) else f"- handoff {key.replace('_', ' ')}: " + "; ".join(value)
+                    if not add(block):
+                        omitted_handoff.append(key)
+        else:
+            add(f"Handoff details omitted. task={handoff.task} id={handoff.id}")
     elif result.candidate_handoffs:
         if result.handoff_status == "ambiguous":
             add("AMBIGUOUS — multiple matching handoffs. Select the task after checking the workspace.")
@@ -520,12 +602,14 @@ def format_brief_text(result: BriefResult) -> str:
             branch = candidate.branch or "none"
             add(f"- task={candidate.task} ({candidate.id}, {candidate.status.value}, branch={branch})")
 
-    if result.store_notice and not add(result.store_notice, exterior=True):
-        add("StateLore did not read the requested project memory.", exterior=True)
-    if result.operational_notice and not add(result.operational_notice, exterior=True):
-        add("A previous session reported an interrupted checkpoint.", exterior=True)
+    if result.store_notice:
+        add(result.store_notice, exterior=True)
+    if result.operational_notice:
+        add(result.operational_notice, exterior=True)
+    if omitted_handoff:
+        add(f"Handoff fields omitted: {', '.join(omitted_handoff)}.")
 
-    shown = 0
+    missing_records: list[str] = []
     conflict_ids = result.conflicting_ids()
     origin = " origin=approved" if result.store_origin == "approved" else ""
     for record in result.active_records:
@@ -534,30 +618,22 @@ def format_brief_text(result: BriefResult) -> str:
         detail = f" — {body}" if body else ""
         topic = f" topic={record.topic}" if record.topic else ""
         conflict = " [conflict]" if record.id in conflict_ids else ""
-        if add(f"- [{record.kind.value}/{record.confidence.value}]{conflict}{topic} ({record.id}){origin}: {record.title}{detail}{evidence}"):
-            shown += 1
-        else:
-            break
-    omitted = result.omitted_records_count + len(result.active_records) - shown
-    if omitted:
-        result.truncated = True
-        add(f"{omitted} knowledge records omitted. Use statelore search for a specific topic.")
-
-    if handoff is not None and shown == len(result.active_records):
-        for label, items in (
-            ("achieved", handoff.achieved), ("open work", handoff.open_work),
-            ("risks", handoff.risks), ("evidence", handoff.evidence),
-        ):
-            if items:
-                add(f"- handoff {label}: " + "; ".join(items))
+        block = f"- [{record.kind.value}/{record.confidence.value}]{conflict}{topic} ({record.id}){origin}: {record.title}{detail}{evidence}"
+        omitted -= 1
+        if not add(block):
+            omitted += 1
+            missing_records.append(record.id)
+            if record.id in result.related_ids:
+                related_omitted += 1
 
     alerts = [f"- [CONFLICT/{item.kind}] {item.detail}" for item in result.conflicts]
     alerts.extend(f"- [LOAD ERROR/{item.kind}] {item.path}: {item.error}" for item in result.load_errors)
     alerts.extend(f"- [SECURITY ADVISORY] {item}" for item in result.security_advisories)
     alerts.extend(f"- [STALE PATH] {item}" for item in result.stale_path_warnings)
     for alert in alerts:
-        if not add(alert):
-            break
+        add(alert)
+    for record_id in missing_records:
+        add(f"- Knowledge details omitted: {record_id}")
 
     branch = result.branch or "none"
     head = (result.head_sha or "none")[:12]
@@ -565,12 +641,23 @@ def format_brief_text(result: BriefResult) -> str:
     vcs = f"git branch={branch} head={head} dirty={dirty}" if result.vcs == "git" else "non-git workspace"
     add(f"project={result.project_id} | checkout={result.checkout_id} | {vcs}")
 
+    if omitted:
+        result.truncated = True
+        sections.append(omitted_line())
+    if related_omitted:
+        result.truncated = True
+        sections.append(f"Related knowledge omitted: {related_omitted}.")
     if result.truncated:
         sections.append(fallback)
-    rendered = output()
+    rendered = "\n\n".join([*outside, wrap_untrusted_memory("\n\n".join(sections))])
     if len(rendered) + 1 <= budget:
         return rendered
-    return wrap_untrusted_memory("StateLore brief: insufficient_budget. Context or diagnostics omitted. Use statelore check.")
+    if all_related_omitted:
+        fallback += f"\n\nRelated knowledge omitted: {all_related_omitted}."
+    condensed = wrap_untrusted_memory(f"{state}\n\n{fallback}")
+    if len(condensed) + 1 <= budget:
+        return condensed
+    return wrap_untrusted_memory(f"{status}\n\n{fallback}")
 
 
 def _json_size(document: dict[str, Any]) -> int:
@@ -585,6 +672,11 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
         return payload
 
     result.truncated = True
+    counts = _diagnostic_counts(result)
+    related_in_payload = result.related_ids.intersection(item["id"] for item in payload["active_records"])
+    related_total = result.related_omitted + len(related_in_payload)
+    if related_total:
+        counts["related_omitted"] = related_total
     compact: dict[str, Any] = {
         "untrusted_data_notice": _DATA_NOTICE,
         "handoff_status": result.handoff_status,
@@ -594,45 +686,80 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
         "omitted_records_count": result.omitted_records_count + len(result.active_records),
         "active_records": [],
         "matched_handoff": None,
-        "diagnostic_counts": _diagnostic_counts(result),
+        "diagnostic_counts": counts,
     }
-    handoff = payload["matched_handoff"]
-    if handoff:
-        compact["matched_handoff"] = {
-            key: handoff[key] for key in ("id", "task", "status", "summary", "next_step", "store_origin")
-        }
-        if _json_size(compact) > budget:
-            compact["matched_handoff"] = None
+    ancestry = payload["handoff_ancestry"]
+    if ancestry:
+        compact["handoff_ancestry"] = {"status": ancestry["status"]}
+    if result.operational_status:
+        compact["operational_status"] = result.operational_status
 
-    active = compact["active_records"]
-    for item in payload["active_records"]:
-        active.append(item)
-        compact["omitted_records_count"] -= 1
-        if _json_size(compact) > budget:
-            active.pop()
-            compact["omitted_records_count"] += 1
-            break
-
-    for key in (
-        "candidate_handoffs", "handoff_ancestry", "store_notice", "operational_notice", "project_id",
-        "checkout_id", "conflicts", "load_errors", "security_advisories", "stale_path_warnings", "withheld",
-    ):
-        if payload.get(key):
-            compact[key] = payload[key]
-            if _json_size(compact) > budget:
-                del compact[key]
+    def add(target: dict[str, Any], key: str, value: Any) -> bool:
+        present = key in target
+        previous = target.get(key)
+        target[key] = value
+        if _json_size(compact) <= budget:
+            return True
+        if present:
+            target[key] = previous
+        else:
+            del target[key]
+        return False
 
     if _json_size(compact) > budget:
-        minimum = {
-            "status": "insufficient_budget",
-            "untrusted_data_notice": _DATA_NOTICE,
-            "handoff_status": result.handoff_status,
-            "diagnostic_counts": _diagnostic_counts(result),
-            "budget_chars": budget,
-            "truncated": True,
-            "omitted_records_count": result.omitted_records_count + len(result.active_records),
-        }
-        if _json_size(minimum) > budget:
-            minimum["diagnostic_counts"] = {key: True for key in _diagnostic_counts(result)}
-        return minimum
+        for key in ("active_records", "matched_handoff"):
+            del compact[key]
+        if _json_size(compact) > budget:
+            del compact["budget_chars"]
+        if _json_size(compact) > budget:
+            # Preserve missing-input and trust signals first if diagnostic detail cannot fit.
+            compact["diagnostic_counts"] = {}
+            for key in dict.fromkeys(("withheld", "related_unavailable", "related_omitted", "conflicts", "store_notice", *counts)):
+                if key in counts:
+                    add(compact["diagnostic_counts"], key, counts[key])
+        add(compact, "status", "insufficient_budget")
+        return compact
+
+    handoff = payload["matched_handoff"]
+    if handoff:
+        # Scope applicability and task state are independent. In particular a
+        # matched handoff can be blocked, so no details fit without its status.
+        identity = {key: handoff[key] for key in ("id", "task", "status")}
+        omitted_handoff: list[str] = []
+        if add(compact, "matched_handoff", identity):
+            for key in _HANDOFF_GROUPS:
+                if handoff[key] and not add(identity, key, handoff[key]):
+                    omitted_handoff.append(key)
+        else:
+            omitted_handoff = [key for key in _HANDOFF_GROUPS if handoff[key]]
+        if omitted_handoff:
+            add(compact, "omitted_handoff_fields", omitted_handoff)
+
+    for key in ("store_notice", "operational_notice"):
+        if payload[key]:
+            add(compact, key, payload[key])
+
+    missing_records: list[str] = []
+    for item in payload["active_records"]:
+        compact["omitted_records_count"] -= 1
+        if item["id"] in related_in_payload:
+            related_total -= 1
+            counts["related_omitted"] = related_total
+        if not add(compact, "active_records", [*compact["active_records"], item]):
+            compact["omitted_records_count"] += 1
+            missing_records.append(item["id"])
+            if item["id"] in related_in_payload:
+                related_total += 1
+                counts["related_omitted"] = related_total
+    if related_total == 0:
+        counts.pop("related_omitted", None)
+
+    for key in ("candidate_handoffs", "conflicts", "load_errors", "security_advisories", "stale_path_warnings", "withheld"):
+        for item in payload[key]:
+            add(compact, key, [*compact.get(key, []), item])
+    for record_id in missing_records:
+        add(compact, "omitted_record_ids", [*compact.get("omitted_record_ids", []), record_id])
+    for key in ("handoff_ancestry", "project_id", "checkout_id"):
+        if payload[key]:
+            add(compact, key, payload[key])
     return compact

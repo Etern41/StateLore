@@ -446,6 +446,7 @@ def test_setup_yes_applies_only_the_saved_user_plan(
     (home / ".cursor").mkdir()
     monkeypatch.setenv("STATELORE_HOME", str(home))
     monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr("statelore.installer._has_host_command", lambda command, _workspace, _home: command == "codex")
     assert main(["--workspace", str(project), "setup"]) == 0
     skill = home / ".agents" / "skills" / "statelore" / "SKILL.md"
     assert not skill.exists()

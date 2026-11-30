@@ -104,8 +104,6 @@ def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
     # Check for lower-confidence override attempts (e.g., tentative superseding verified)
     blocked_edges: set[tuple[str, str]] = set()  # (superseder_id, target_id)
     for rec in sorted(records, key=lambda r: r.id):
-        if rec.status not in {RecordStatus.ACTIVE, RecordStatus.DISPUTED}:
-            continue
         for target_id in forward.get(rec.id, ()):
             target = by_id[target_id]
             if (
@@ -113,6 +111,8 @@ def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
                 and CONFIDENCE_RANK[rec.confidence] < CONFIDENCE_RANK[target.confidence]
             ):
                 blocked_edges.add((rec.id, target_id))
+                if rec.status not in {RecordStatus.ACTIVE, RecordStatus.DISPUTED}:
+                    continue
                 report.conflicts.append(
                     ConflictNotice(
                         kind="unverified_override",
