@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -175,6 +176,8 @@ class KnowledgeRecord:
     retraction_reason: str | None = None
     schema_version: int = SCHEMA_VERSION
     file_path: Path | None = None
+    written: bool = field(default=False, repr=False, compare=False)
+    file_digest: str | None = field(default=None, repr=False, compare=False)
 
     def to_markdown(self) -> str:
         """Serialize record to Markdown with strict YAML-subset frontmatter."""
@@ -292,6 +295,7 @@ class KnowledgeRecord:
             retraction_reason=_optional_str(meta, "retraction_reason"),
             body=body.strip(),
             file_path=file_path,
+            file_digest=hashlib.sha256(text.encode("utf-8")).hexdigest() if file_path is not None else None,
         )
 
 
@@ -322,6 +326,8 @@ class Handoff:
     body: str = ""
     schema_version: int = SCHEMA_VERSION
     file_path: Path | None = None
+    written: bool = field(default=False, repr=False, compare=False)
+    file_digest: str | None = field(default=None, repr=False, compare=False)
 
     def to_markdown(self) -> str:
         """Serialize handoff to Markdown with strict YAML-subset frontmatter."""
@@ -435,6 +441,7 @@ class Handoff:
             supersedes=supersedes,
             body=body.strip(),
             file_path=file_path,
+            file_digest=hashlib.sha256(text.encode("utf-8")).hexdigest() if file_path is not None else None,
         )
 
 

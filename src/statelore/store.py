@@ -14,7 +14,6 @@ Directory layout inside a project store:
 from __future__ import annotations
 
 import json
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,10 +42,10 @@ from statelore.safe_fs import (
     iter_safe_files,
     safe_mkdir,
     safe_read_text,
-    safe_unlink,
     store_lock,
 )
 from statelore.security import scan_for_secrets
+from statelore.transactions import MarkdownChange, StoreJournal
 
 
 @dataclass(frozen=True)
@@ -72,7 +71,7 @@ class StoreSnapshot:
 class MemoryStore:
     """Local-first Markdown store rooted at ``store_dir``."""
 
-    def __init__(self, store_dir: Path, project_id: str) -> None:
+    def __init__(self, store_dir: Path, project_id: str, *, journal_dir: Path | None = None) -> None:
         self.root = store_dir.resolve()
         self.project_id = validate_safe_slug(project_id, field_name="project_id")
         self.records_dir = self.root / "records"
@@ -81,6 +80,7 @@ class MemoryStore:
         self.archive_handoffs_dir = self.root / "archive" / "handoffs"
         self.cache_dir = self.root / "cache"
         self.meta_file = self.root / "store.toml"
+        self._journal = StoreJournal(self.root, journal_dir)
 
     def exists(self) -> bool:
         """Return True if the store directory has been initialized."""
@@ -140,7 +140,7 @@ class MemoryStore:
         for path in files:
             rel = str(path.relative_to(self.root))
             try:
-                raw = safe_read_text(self.root, path)
+                raw = safe_read_text(self.root, path, canonical_root=True)
                 rec = KnowledgeRecord.from_markdown(raw, file_path=path)
                 if path.stem != rec.id:
                     errors.append(
@@ -150,6 +150,7 @@ class MemoryStore:
                             kind="record",
                         )
                     )
+                    continue
                 items.append(rec)
             except SecurityError as exc:
                 errors.append(LoadError(path=rel, error=str(exc), kind="security"))
@@ -176,7 +177,7 @@ class MemoryStore:
         for path in files:
             rel = str(path.relative_to(self.root))
             try:
-                raw = safe_read_text(self.root, path)
+                raw = safe_read_text(self.root, path, canonical_root=True)
                 ho = Handoff.from_markdown(raw, file_path=path)
                 if path.stem != ho.id:
                     errors.append(
@@ -186,6 +187,7 @@ class MemoryStore:
                             kind="handoff",
                         )
                     )
+                    continue
                 items.append(ho)
             except SecurityError as exc:
                 errors.append(LoadError(path=rel, error=str(exc), kind="security"))
@@ -195,6 +197,9 @@ class MemoryStore:
 
     def load_snapshot(self, *, include_archived: bool = False) -> StoreSnapshot:
         """Load all records and handoffs without failing on individual malformed files."""
+        return self._journal.read_consistent(lambda: self._read_snapshot(include_archived=include_archived))
+
+    def _read_snapshot(self, *, include_archived: bool = False) -> StoreSnapshot:
         snap = StoreSnapshot()
         if not self.root.exists():
             return snap
@@ -203,7 +208,29 @@ class MemoryStore:
         if include_archived:
             snap.archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
             snap.archived_handoffs = self._load_handoffs_from_dir(self.archive_handoffs_dir, snap.errors)
+        if snap.records:
+            archives = self._archive_ids(self.archive_records_dir, snap.errors)
+            for record in snap.records:
+                if record.id in archives:
+                    snap.errors.append(LoadError(f"records/{record.id}.md", "An archive copy takes precedence over this live copy.", "record"))
+            snap.records = [record for record in snap.records if record.id not in archives]
+        if snap.handoffs:
+            archives = self._archive_ids(self.archive_handoffs_dir, snap.errors)
+            for handoff in snap.handoffs:
+                if handoff.id in archives:
+                    snap.errors.append(LoadError(f"handoffs/{handoff.id}.md", "An archive copy takes precedence over this live copy.", "handoff"))
+            snap.handoffs = [handoff for handoff in snap.handoffs if handoff.id not in archives]
         return snap
+
+    def _archive_ids(self, directory: Path, errors: list[LoadError]) -> set[str]:
+        problems: list[str] = []
+        try:
+            paths = iter_safe_files(self.root, directory, errors=problems)
+        except SecurityError as exc:
+            raise StoreError(f"Cannot verify the archive boundary: {exc}") from exc
+        for problem in problems:
+            errors.append(LoadError(str(directory.relative_to(self.root)), problem, "security"))
+        return {path.stem for path in paths}
 
     def _guard_secrets(self, text: str, *, allow_sensitive: bool) -> None:
         if allow_sensitive:
@@ -262,11 +289,17 @@ class MemoryStore:
 
         self.init()
         with store_lock(self.root):
-            snap = self.load_snapshot(include_archived=True)
+            self._journal.recover_locked()
+            snap = StoreSnapshot()
+            snap.records = self._load_records_from_dir(self.records_dir, snap.errors)
+            if clean_supersedes:
+                snap.archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
+            archived_ids = self._archive_ids(self.archive_records_dir, snap.errors)
+            snap.records = [record for record in snap.records if record.id not in archived_ids]
             existing_by_id = {r.id: r for r in (*snap.records, *snap.archived_records)}
 
             new_id = validate_safe_slug(record_id, field_name="id") if record_id else generate_id("rec")
-            if new_id in existing_by_id:
+            if new_id in existing_by_id or self._id_exists(new_id):
                 raise ConflictError(f"Record ID {new_id!r} already exists.")
 
             # Validate supersedes references and epistemic override safety
@@ -287,8 +320,7 @@ class MemoryStore:
                         "--force-supersede to record the dispute explicitly."
                     )
 
-            if record_id is None and not clean_supersedes and not clean_conflicts:
-                graph = analyze_records(snap.records)
+            if status == RecordStatus.ACTIVE and record_id is None and not clean_supersedes and not clean_conflicts:
                 wanted_evidence = [item.strip() for item in (evidence or []) if item.strip()]
                 wanted_paths = [item.strip() for item in (paths or []) if item.strip()]
                 wanted_tags = [item.strip() for item in (tags or []) if item.strip()]
@@ -297,7 +329,7 @@ class MemoryStore:
                 wanted_agent = agent.strip() if agent else None
                 wanted_sha = validate_git_sha(git_sha)
                 for existing in snap.records:
-                    if existing.id in graph.superseded_by or existing.status != RecordStatus.ACTIVE:
+                    if existing.status != RecordStatus.ACTIVE:
                         continue
                     if (
                         existing.kind == kind
@@ -313,6 +345,7 @@ class MemoryStore:
                         and list(existing.evidence) == wanted_evidence
                         and list(existing.paths) == wanted_paths
                         and list(existing.tags) == wanted_tags
+                        and existing.id not in analyze_records(snap.records).superseded_by
                     ):
                         return existing
 
@@ -340,14 +373,15 @@ class MemoryStore:
             )
 
             # Check for cycle before persisting
-            trial_graph = analyze_records([*snap.records, rec])
-            if trial_graph.cycles:
-                raise ConflictError(
-                    f"Adding record {new_id!r} would introduce a supersedes cycle: {trial_graph.cycles[0]}"
-                )
+            if clean_supersedes:
+                trial_graph = analyze_records([*snap.records, *snap.archived_records, rec])
+                if trial_graph.cycles:
+                    raise ConflictError(
+                        f"Cannot supersede records while the chain contains a cycle: {trial_graph.cycles[0]}"
+                    )
 
             target_path = self.records_dir / f"{rec.id}.md"
-            rec.file_path = atomic_write_text(self.root, target_path, rec.to_markdown())
+            changes = [MarkdownChange(target_path, rec.to_markdown())]
 
             # Mark directly superseded active records in records/ with status=superseded
             for old_id in clean_supersedes:
@@ -360,35 +394,55 @@ class MemoryStore:
                 ):
                     old_rec.status = RecordStatus.SUPERSEDED
                     old_rec.updated_at = now
-                    atomic_write_text(self.root, old_rec.file_path, old_rec.to_markdown())
+                    changes.append(MarkdownChange(old_rec.file_path, old_rec.to_markdown(), old_rec.file_digest))
 
-            self._rebuild_index_locked()
+            self._journal.commit_locked(changes)
+            rec.file_path = target_path
+            rec.written = True
             return rec
 
     def get_item(self, item_id: str) -> KnowledgeRecord | Handoff:
         """Fetch any record or handoff (active or archived) by ID."""
         clean_id = validate_safe_slug(item_id, field_name="id")
-        candidates = [
-            (self.records_dir / f"{clean_id}.md", "record"),
-            (self.archive_records_dir / f"{clean_id}.md", "record"),
-            (self.handoffs_dir / f"{clean_id}.md", "handoff"),
-            (self.archive_handoffs_dir / f"{clean_id}.md", "handoff"),
-        ]
-        for path, kind in candidates:
+        return self._journal.read_consistent(lambda: self._get_item(clean_id))
+
+    def _id_exists(self, item_id: str) -> bool:
+        return any(
+            (directory / f"{item_id}.md").exists() or (directory / f"{item_id}.md").is_symlink()
+            for directory in (self.records_dir, self.handoffs_dir, self.archive_records_dir, self.archive_handoffs_dir)
+        )
+
+    def _get_item(self, clean_id: str) -> KnowledgeRecord | Handoff:
+        return self._matching_items(clean_id)[0]
+
+    def _matching_items(self, clean_id: str) -> list[KnowledgeRecord | Handoff]:
+        found: list[KnowledgeRecord | Handoff] = []
+        for directory, parser in (
+            (self.archive_records_dir, KnowledgeRecord), (self.archive_handoffs_dir, Handoff),
+            (self.records_dir, KnowledgeRecord), (self.handoffs_dir, Handoff),
+        ):
+            path = directory / f"{clean_id}.md"
             safe_path = ensure_within_root(self.root, path, allow_missing=True)
             if safe_path.is_file():
-                raw = safe_read_text(self.root, safe_path)
-                if kind == "record":
-                    return KnowledgeRecord.from_markdown(raw, file_path=safe_path)
-                return Handoff.from_markdown(raw, file_path=safe_path)
-        raise NotFoundError(f"Item not found: {clean_id!r}")
+                raw = safe_read_text(self.root, safe_path, canonical_root=True)
+                item = parser.from_markdown(raw, file_path=safe_path)
+                if item.id != clean_id:
+                    raise MalformedRecordError(f"Filename {path.name!r} does not match its frontmatter ID.")
+                if found and type(found[0]) is not type(item):
+                    raise ConflictError(f"Record and handoff share ID {clean_id!r}.")
+                found.append(item)
+        if not found:
+            raise NotFoundError(f"Item not found: {clean_id!r}")
+        return found
 
     def archive_item(self, item_id: str, *, reason: str | None = None, retract: bool = False) -> Path:
         """Archive or retract a record or handoff, moving it out of active memory."""
         clean_id = validate_safe_slug(item_id, field_name="id")
         self.init()
         with store_lock(self.root):
-            item = self.get_item(clean_id)
+            self._journal.recover_locked()
+            twins = self._matching_items(clean_id)
+            item = twins[0]
             if item.file_path is None:
                 raise StoreError(f"Stored item {clean_id} has no file path.")
             now = utc_now_iso()
@@ -398,17 +452,16 @@ class MemoryStore:
                     item.retraction_reason = reason.strip()
                 item.updated_at = now
                 dest = self.archive_records_dir / f"{item.id}.md"
-                atomic_write_text(self.root, dest, item.to_markdown())
-                if item.file_path.resolve() != dest.resolve():
-                    safe_unlink(self.root, item.file_path)
             else:
                 item.status = HandoffStatus.ARCHIVED
                 item.updated_at = now
                 dest = self.archive_handoffs_dir / f"{item.id}.md"
-                atomic_write_text(self.root, dest, item.to_markdown())
-                if item.file_path.resolve() != dest.resolve():
-                    safe_unlink(self.root, item.file_path)
-            self._rebuild_index_locked()
+            changes = [MarkdownChange(dest, item.to_markdown(), item.file_digest if item.file_path == dest else None)]
+            changes.extend(
+                MarkdownChange(twin.file_path, None, twin.file_digest)
+                for twin in twins if twin.file_path is not None and twin.file_path != dest
+            )
+            self._journal.commit_locked(changes)
             return dest
 
     def delete_item(self, item_id: str) -> Path:
@@ -416,12 +469,14 @@ class MemoryStore:
         clean_id = validate_safe_slug(item_id, field_name="id")
         self.init()
         with store_lock(self.root):
-            item = self.get_item(clean_id)
+            self._journal.recover_locked()
+            twins = self._matching_items(clean_id)
+            item = twins[0]
             if item.file_path is None:
                 raise StoreError(f"Stored item {clean_id} has no file path.")
             removed_path = item.file_path
-            safe_unlink(self.root, removed_path)
-            self._rebuild_index_locked()
+            changes = [MarkdownChange(twin.file_path, None, twin.file_digest) for twin in twins if twin.file_path is not None]
+            self._journal.commit_locked(changes)
             return removed_path
 
     def add_handoff(
@@ -479,10 +534,14 @@ class MemoryStore:
 
         self.init()
         with store_lock(self.root):
-            snap = self.load_snapshot(include_archived=False)
+            self._journal.recover_locked()
+            snap = StoreSnapshot()
+            snap.handoffs = self._load_handoffs_from_dir(self.handoffs_dir, snap.errors)
+            archived_ids = self._archive_ids(self.archive_handoffs_dir, snap.errors)
+            snap.handoffs = [handoff for handoff in snap.handoffs if handoff.id not in archived_ids]
             now = utc_now_iso()
             new_id = validate_safe_slug(handoff_id, field_name="id") if handoff_id else generate_id("ho")
-            if any(h.id == new_id for h in snap.handoffs):
+            if self._id_exists(new_id):
                 raise ConflictError(f"Handoff ID {new_id!r} already exists.")
 
             if handoff_id is None and status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED}:
@@ -537,7 +596,8 @@ class MemoryStore:
             auto_superseded: list[Handoff] = []
             for prior in snap.handoffs:
                 if (
-                    prior.task == clean_task
+                    status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED, HandoffStatus.COMPLETED}
+                    and prior.task == clean_task
                     and prior.checkout_id == checkout_id
                     and prior.branch == branch
                     and prior.status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED}
@@ -570,15 +630,17 @@ class MemoryStore:
                 body=body.strip(),
             )
             target_path = self.handoffs_dir / f"{ho.id}.md"
-            ho.file_path = atomic_write_text(self.root, target_path, ho.to_markdown())
+            changes = [MarkdownChange(target_path, ho.to_markdown())]
 
             for prior in auto_superseded:
                 if prior.file_path is not None:
                     prior.status = HandoffStatus.SUPERSEDED
                     prior.updated_at = now
-                    atomic_write_text(self.root, prior.file_path, prior.to_markdown())
+                    changes.append(MarkdownChange(prior.file_path, prior.to_markdown(), prior.file_digest))
 
-            self._rebuild_index_locked()
+            self._journal.commit_locked(changes)
+            ho.file_path = target_path
+            ho.written = True
             return ho
 
     def search_records(
@@ -604,6 +666,8 @@ class MemoryStore:
         for rec in snap.records:
             eff = "superseded" if rec.id in graph.superseded_by else rec.status.value
             if not include_superseded and eff == "superseded":
+                continue
+            if not include_archived and rec.status in {RecordStatus.ARCHIVED, RecordStatus.RETRACTED}:
                 continue
             pool.append((rec, eff))
         if include_archived:
@@ -648,10 +712,11 @@ class MemoryStore:
         """Rebuild the derived cache index strictly from source-of-truth Markdown files."""
         self.init()
         with store_lock(self.root):
+            self._journal.recover_locked()
             return self._rebuild_index_locked()
 
     def _rebuild_index_locked(self) -> Path:
-        snap = self.load_snapshot(include_archived=True)
+        snap = self._read_snapshot(include_archived=True)
         graph = analyze_records(snap.records)
         payload: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -675,8 +740,6 @@ class MemoryStore:
                     "effective_status": "superseded" if r.id in graph.superseded_by else r.status.value,
                     "superseded_by": graph.superseded_by.get(r.id),
                     "confidence": r.confidence.value,
-                    "topic": r.topic,
-                    "title": r.title,
                     "updated_at": r.updated_at,
                 }
                 for r in snap.records
@@ -684,7 +747,6 @@ class MemoryStore:
             "handoffs": [
                 {
                     "id": h.id,
-                    "task": h.task,
                     "status": h.status.value,
                     "branch": h.branch,
                     "checkout_id": h.checkout_id,
@@ -703,14 +765,16 @@ class MemoryStore:
 
     def export_bundle(self, output_path: Path, *, fmt: str = "json") -> Path:
         """Export all source-of-truth records and handoffs in an open, portable format."""
-        snap = self.load_snapshot(include_archived=True)
-        graph = analyze_records(snap.records)
-        out = output_path.expanduser().resolve()
-
-        if out.exists() and out.is_symlink():
-            raise SecurityError(f"Refusing to export through a symlink: {out}")
+        requested = output_path.expanduser()
+        if requested.is_symlink():
+            raise SecurityError(f"Refusing to export through a symlink: {output_path}")
+        out = requested.resolve()
+        if any(out.is_relative_to(directory) for directory in (self.records_dir, self.handoffs_dir, self.root / "archive")):
+            raise SecurityError("Export destination is inside a canonical memory directory.")
 
         if fmt == "json":
+            snap = self.load_snapshot(include_archived=True)
+            graph = analyze_records(snap.records)
             bundle = {
                 "schema_version": SCHEMA_VERSION,
                 "exported_at": utc_now_iso(),
@@ -730,13 +794,13 @@ class MemoryStore:
             if out.exists() and any(out.iterdir()):
                 raise ConflictError(f"Export directory already exists and is not empty: {out}")
             out.mkdir(parents=True, exist_ok=True)
-            for subdir in ("records", "handoffs", "archive/records", "archive/handoffs"):
-                src_dir = self.root / subdir
-                if src_dir.is_dir():
-                    dst_dir = out / subdir
-                    dst_dir.mkdir(parents=True, exist_ok=True)
-                    for path in iter_safe_files(self.root, src_dir, suffix=".md"):
-                        shutil.copy2(path, dst_dir / path.name)
+            if self.root.exists():
+                with store_lock(self.root):
+                    self._journal.recover_locked()
+                    for subdir in ("records", "handoffs", "archive/records", "archive/handoffs"):
+                        for path in iter_safe_files(self.root, self.root / subdir):
+                            text = safe_read_text(self.root, path, canonical_root=True)
+                            atomic_write_text(out, out / subdir / path.name, text)
             return out
 
         raise StoreError(f"Unsupported export format: {fmt!r} (choose 'json' or 'markdown-dir').")

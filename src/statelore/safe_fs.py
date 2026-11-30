@@ -76,18 +76,22 @@ def check_no_symlinks_under(root: Path, target: Path) -> None:
         except ValueError as exc:
             raise SecurityError(f"Path escapes allowed root {resolved_root}: {target}") from exc
 
+    _check_components(resolved_root, rel)
+
+
+def _check_components(resolved_root: Path, relative: Path) -> None:
     current = resolved_root
-    for part in rel.parts:
+    for part in relative.parts:
         if part in {".", ".."}:
-            raise SecurityError(f"Path traversal component rejected: {target}")
+            raise SecurityError(f"Path traversal component rejected: {relative}")
         current = current / part
         if _is_reparse_or_symlink(current):
             raise SecurityError(f"Refusing symlink/reparse point inside store: {current}")
 
 
-def ensure_within_root(root: Path, target: Path, *, allow_missing: bool = True) -> Path:
+def ensure_within_root(root: Path, target: Path, *, allow_missing: bool = True, canonical_root: bool = False) -> Path:
     """Verify ``target`` stays strictly inside ``root`` without crossing symlinks."""
-    resolved_root = root.resolve()
+    resolved_root = root if canonical_root else root.resolve()
     if _is_reparse_or_symlink(root):
         raise SecurityError(f"Refusing symlink/reparse point as root: {root}")
 
@@ -95,7 +99,9 @@ def ensure_within_root(root: Path, target: Path, *, allow_missing: bool = True) 
         raise SecurityError(f"Parent traversal ('..') rejected: {target}")
 
     candidate = target if target.is_absolute() else (resolved_root / target)
-    check_no_symlinks_under(resolved_root, candidate)
+    if not candidate.is_relative_to(resolved_root):
+        raise SecurityError(f"Path escapes allowed root {resolved_root}: {candidate}")
+    _check_components(resolved_root, candidate.relative_to(resolved_root))
 
     resolved_target = candidate.resolve(strict=False)
     if not resolved_target.is_relative_to(resolved_root):
@@ -180,9 +186,10 @@ def safe_read_text(
     path: Path,
     *,
     max_bytes: int = DEFAULT_MAX_READ_BYTES,
+    canonical_root: bool = False,
 ) -> str:
     """Read bounded UTF-8 from a regular file under a verified directory."""
-    safe_path = ensure_within_root(root, path, allow_missing=False)
+    safe_path = ensure_within_root(root, path, canonical_root=canonical_root)
     return read_regular_text(safe_path, max_bytes=max_bytes)
 
 
@@ -263,17 +270,22 @@ def iter_safe_files(
     if not safe_dir.exists():
         return []
     files: list[Path] = []
-    for entry in sorted(safe_dir.iterdir(), key=lambda p: p.name):
-        if entry.name.startswith(".tmp-kr-"):
-            continue
-        if _is_reparse_or_symlink(entry):
-            message = f"Symlink/reparse point detected inside store: {entry}"
-            if errors is None:
-                raise SecurityError(message)
-            errors.append(message)
-            continue
-        if entry.is_file() and entry.name.endswith(suffix):
-            files.append(entry)
+    with os.scandir(safe_dir) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            if entry.name.startswith(".tmp-kr-"):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & _WIN_REPARSE_ATTR:
+                message = f"Symlink/reparse point detected inside store: {entry.path}"
+                if errors is None:
+                    raise SecurityError(message)
+                errors.append(message)
+                continue
+            if stat.S_ISREG(info.st_mode) and entry.name.endswith(suffix):
+                files.append(safe_dir / entry.name)
     return files
 
 

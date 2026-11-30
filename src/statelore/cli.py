@@ -298,7 +298,8 @@ def _context(args: argparse.Namespace, *, local: bool = False, write: bool = Fal
     if explicit_id and explicit_id != project_id:
         notice = NOTICE_FOREIGN_ID if not notice else f"{notice} {NOTICE_FOREIGN_ID}"
     # The id is the checkout id, never an id supplied by the caller or written in a store.
-    store = MemoryStore(choice.path, project_id)
+    journal_dir = get_config_dir() / "store-transactions" if choice.origin == "approved" else None
+    store = MemoryStore(choice.path, project_id, journal_dir=journal_dir)
     args.store_notice = notice
     return AppContext(workspace, project_root, store, git_state, cfg, notice, choice.origin)
 
@@ -475,8 +476,10 @@ def cmd_note(args: argparse.Namespace) -> int:
         allow_sensitive=args.allow_sensitive,
         force_supersede=args.force_supersede,
     )
-    record_checkpoint(compute_checkout_id(ctx.project_root), kind="note")
-    _emit(args, f"Saved record {record.id} ({record.kind.value}, {record.confidence.value}).", record.to_dict())
+    if record.written:
+        record_checkpoint(compute_checkout_id(ctx.project_root), kind="note")
+    outcome = "Saved" if record.written else "Unchanged"
+    _emit(args, f"{outcome} record {record.id} ({record.kind.value}, {record.confidence.value}).", record.to_dict())
     return 0
 
 
@@ -501,8 +504,10 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         body=args.body,
         allow_sensitive=args.allow_sensitive,
     )
-    record_checkpoint(compute_checkout_id(ctx.project_root), kind="handoff")
-    _emit(args, f"Saved handoff {handoff.id} for task {handoff.task} ({handoff.status.value}).", handoff.to_dict())
+    if handoff.written:
+        record_checkpoint(compute_checkout_id(ctx.project_root), kind="handoff")
+    outcome = "Saved" if handoff.written else "Unchanged"
+    _emit(args, f"{outcome} handoff {handoff.id} for task {handoff.task} ({handoff.status.value}).", handoff.to_dict())
     return 0
 
 
