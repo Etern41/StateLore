@@ -10,7 +10,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from statelore.errors import SecurityError, UsageError
+from statelore.errors import SecurityError, StoreError, UsageError
+from statelore.safe_fs import read_regular_text
 
 APP_DIR_NAME = "statelore"
 PROJECT_CONFIG_FILE = ".statelore.toml"
@@ -206,14 +207,15 @@ class ProjectConfig:
 def load_project_config(project_root: Path) -> ProjectConfig:
     """Read the optional budget from ``.statelore.toml``. Other keys are ignored."""
     cfg_path = project_root / PROJECT_CONFIG_FILE
-    if not cfg_path.exists() or cfg_path.is_symlink():
-        return ProjectConfig()
     try:
-        raw = cfg_path.read_bytes()
-        if len(raw) > 65_536:
-            raise UsageError(f"{PROJECT_CONFIG_FILE} exceeds 64 KiB limit.")
-        data = tomllib.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        cfg_path.lstat()
+    except FileNotFoundError:
+        return ProjectConfig()
+    except OSError as exc:
+        raise UsageError(f"Cannot inspect {PROJECT_CONFIG_FILE}: {exc}") from exc
+    try:
+        data = tomllib.loads(read_regular_text(cfg_path, max_bytes=65_536))
+    except (StoreError, tomllib.TOMLDecodeError) as exc:
         raise UsageError(f"Invalid {PROJECT_CONFIG_FILE}: {exc}") from exc
 
     budget: int | None = None

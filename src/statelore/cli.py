@@ -53,7 +53,7 @@ from statelore.paths import (
     validate_safe_slug,
 )
 from statelore.runner import format_run_text, run_bounded_command
-from statelore.safe_fs import is_reparse_or_symlink, safe_unlink
+from statelore.safe_fs import is_reparse_or_symlink, safe_read_text, safe_unlink
 from statelore.security import neutralize_rendered, wrap_untrusted_memory
 from statelore.store import MemoryStore
 from statelore.trust import (
@@ -330,17 +330,7 @@ def _emit(args: argparse.Namespace, text: str, payload: dict[str, Any]) -> None:
 
 
 def _read_body_file(path: str, workspace: Path) -> str:
-    target = Path(path)
-    if not target.is_absolute():
-        target = workspace / target
-    resolved = target.resolve()
-    if not resolved.is_relative_to(workspace.resolve()):
-        raise UsageError("Body file must stay inside the workspace.")
-    if resolved.is_symlink():
-        raise UsageError("Body file must not be a symlink.")
-    if resolved.stat().st_size > 200_000:
-        raise UsageError("Body file is larger than 200000 bytes.")
-    return resolved.read_text(encoding="utf-8")
+    return safe_read_text(workspace, Path(path), max_bytes=200_000)
 
 
 def _local_store_choice(project_root: Path, requested: str | None) -> Path:

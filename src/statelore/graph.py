@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 from statelore.model import (
@@ -31,7 +31,6 @@ class KnowledgeGraphReport:
 
     active_records: list[KnowledgeRecord] = field(default_factory=list)
     superseded_by: dict[str, str] = field(default_factory=dict)  # old_id -> terminal active/latest superseder
-    supersedes_chains: dict[str, list[str]] = field(default_factory=dict)
     cycles: list[list[str]] = field(default_factory=list)
     dangling_supersedes: list[tuple[str, str]] = field(default_factory=list)  # (record_id, missing_target_id)
     conflicts: list[ConflictNotice] = field(default_factory=list)
@@ -51,50 +50,45 @@ def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
     report = KnowledgeGraphReport()
     by_id: dict[str, KnowledgeRecord] = {rec.id: rec for rec in records}
 
-    # Build directed graph: old_id -> [newer_ids that supersede old_id]
-    # And track forward edges: newer_id -> [old_ids it supersedes]
     forward: dict[str, list[str]] = {}
-    reverse: dict[str, list[str]] = defaultdict(list)
 
     for rec in sorted(records, key=lambda r: r.id):
         targets: list[str] = []
         for target_id in rec.supersedes:
-            if target_id == rec.id:
-                report.cycles.append([rec.id, rec.id])
-                continue
             if target_id not in by_id:
                 report.dangling_supersedes.append((rec.id, target_id))
                 continue
             targets.append(target_id)
-            reverse[target_id].append(rec.id)
         forward[rec.id] = targets
 
-    # Detect cycles in forward supersedes graph using deterministic 3-color DFS
-    color: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=visited
+    # Use a stack of iterators so a long on-disk history cannot exhaust Python's call stack.
+    visited: set[str] = set()
     cycle_nodes: set[str] = set()
     seen_cycle_keys: set[tuple[str, ...]] = set()
-
-    def dfs(node: str, stack: list[str]) -> None:
-        color[node] = 1
-        stack.append(node)
-        for nxt in forward.get(node, ()):
-            st = color.get(nxt, 0)
-            if st == 1:
-                idx = stack.index(nxt)
-                cyc = [*stack[idx:], nxt]
+    for rec_id in sorted(by_id):
+        if rec_id in visited:
+            continue
+        visited.add(rec_id)
+        path = [rec_id]
+        positions = {rec_id: 0}
+        stack = [iter(forward[rec_id])]
+        while stack:
+            nxt = next(stack[-1], None)
+            if nxt is None:
+                stack.pop()
+                del positions[path.pop()]
+            elif nxt in positions:
+                cyc = [*path[positions[nxt]:], nxt]
                 norm_key = tuple(sorted(set(cyc)))
                 if norm_key not in seen_cycle_keys:
                     seen_cycle_keys.add(norm_key)
                     report.cycles.append(cyc)
                 cycle_nodes.update(cyc)
-            elif st == 0:
-                dfs(nxt, stack)
-        stack.pop()
-        color[node] = 2
-
-    for rec_id in sorted(by_id):
-        if color.get(rec_id, 0) == 0:
-            dfs(rec_id, [])
+            elif nxt not in visited:
+                visited.add(nxt)
+                positions[nxt] = len(path)
+                path.append(nxt)
+                stack.append(iter(forward[nxt]))
 
     if cycle_nodes:
         for cyc in report.cycles:
@@ -141,23 +135,19 @@ def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
     ]
 
     for root in eligible_roots:
-        # BFS/DFS down forward edges to mark transitively superseded records
-        queue: list[tuple[str, list[str]]] = [(root.id, [root.id])]
-        visited: set[str] = {root.id}
+        # The highest-priority traversal that reached a node already visited all its descendants.
+        if root.id in report.superseded_by:
+            continue
+        queue = deque([root.id])
         while queue:
-            curr_id, path = queue.pop(0)
+            curr_id = queue.popleft()
             for older_id in forward.get(curr_id, ()):
-                if older_id in visited or older_id in cycle_nodes:
+                if older_id in report.superseded_by or older_id in cycle_nodes:
                     continue
                 if (curr_id, older_id) in blocked_edges:
                     continue
-                visited.add(older_id)
-                chain = [*path, older_id]
-                if older_id not in report.superseded_by:
-                    report.superseded_by[older_id] = root.id
-                    # Store chain from older -> ... -> terminal active superseder
-                    report.supersedes_chains[older_id] = list(reversed(chain))
-                queue.append((older_id, chain))
+                report.superseded_by[older_id] = root.id
+                queue.append(older_id)
 
     # Active records are those explicitly ACTIVE and not transitively superseded
     for rec in records:

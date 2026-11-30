@@ -152,7 +152,7 @@ def test_partial_rollback_keeps_completed_restores_and_the_journal(tmp_path: Pat
     created = workspace / "AGENTS.md"
     drifted = workspace / ".agents" / "skills" / "statelore" / "SKILL.md"
     drifted.parent.mkdir(parents=True)
-    created.write_text("installed\n", encoding="utf-8")
+    created.write_bytes(b"installed\n")
     drifted.write_text("user kept this\n", encoding="utf-8")
     config = tmp_path / "config"
     manifest = config / "installs" / "project-test.json"

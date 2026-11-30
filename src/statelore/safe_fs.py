@@ -134,36 +134,43 @@ def safe_mkdir(root: Path, directory: Path, *, mode: int = 0o700) -> Path:
 
 
 def read_regular_text(path: Path, *, max_bytes: int) -> str:
-    """Read a regular file without following a symlink or reparse point."""
-    if _is_reparse_or_symlink(path):
-        raise SecurityError(f"Refusing to read a symlink or reparse point: {path}")
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    """Read bounded UTF-8 from a regular file without following a leaf link."""
     try:
-        fd = os.open(str(path), flags)
+        before = path.lstat()
+    except OSError as exc:
+        raise SecurityError(f"Cannot safely inspect {path}: {exc}") from exc
+    reparse = getattr(before, "st_file_attributes", 0) & _WIN_REPARSE_ATTR
+    if reparse or not stat.S_ISREG(before.st_mode):
+        raise SecurityError(f"Refusing a non-regular file, symlink or reparse point: {path}")
+    if before.st_size > max_bytes:
+        raise SecurityError(f"File exceeds maximum allowed size ({max_bytes} bytes): {path}")
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
     except OSError as exc:
         raise SecurityError(f"Cannot safely open {path}: {exc}") from exc
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise SecurityError(f"Refusing non-regular file: {path}")
-        if st.st_size > max_bytes:
-            raise SecurityError(f"File exceeds maximum allowed size ({max_bytes} bytes): {path}")
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 65_536)
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(before, opened):
+            raise SecurityError(f"File changed before it could be read safely: {path}")
+        data = bytearray()
+        while len(data) <= max_bytes:
+            chunk = os.read(fd, min(65_536, max_bytes + 1 - len(data)))
             if not chunk:
                 break
-            total += len(chunk)
-            if total > max_bytes:
-                raise SecurityError(f"File grew beyond maximum allowed size ({max_bytes} bytes): {path}")
-            chunks.append(chunk)
+            data.extend(chunk)
+        if len(data) > max_bytes:
+            raise SecurityError(f"File exceeds maximum allowed size ({max_bytes} bytes): {path}")
+        after = os.fstat(fd)
+        if (opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise StoreError(f"File changed while being read: {path}")
+    except OSError as exc:
+        raise StoreError(f"Cannot finish reading {path}: {exc}") from exc
     finally:
         os.close(fd)
     try:
-        return b"".join(chunks).decode("utf-8")
+        return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise StoreError(f"File is not valid UTF-8: {path}: {exc}") from exc
 
@@ -174,43 +181,9 @@ def safe_read_text(
     *,
     max_bytes: int = DEFAULT_MAX_READ_BYTES,
 ) -> str:
-    """Read UTF-8 text from ``path`` inside ``root`` with O_NOFOLLOW and size cap."""
+    """Read bounded UTF-8 from a regular file under a verified directory."""
     safe_path = ensure_within_root(root, path, allow_missing=False)
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        fd = os.open(str(safe_path), flags)
-    except OSError as exc:
-        raise SecurityError(f"Cannot safely open {safe_path}: {exc}") from exc
-
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise SecurityError(f"Refusing non-regular file: {safe_path}")
-        if st.st_size > max_bytes:
-            raise SecurityError(
-                f"File exceeds maximum allowed size ({max_bytes} bytes): {safe_path}"
-            )
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 65_536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise SecurityError(
-                    f"File grew beyond maximum allowed size ({max_bytes} bytes): {safe_path}"
-                )
-            chunks.append(chunk)
-    finally:
-        os.close(fd)
-
-    try:
-        return b"".join(chunks).decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise StoreError(f"File is not valid UTF-8: {safe_path}: {exc}") from exc
+    return read_regular_text(safe_path, max_bytes=max_bytes)
 
 
 def atomic_write_text(

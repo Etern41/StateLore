@@ -150,6 +150,15 @@ def test_cycle_and_corrupt_record_do_not_hide_the_rest(tmp_path: Path) -> None:
     assert snap.errors
 
 
+def test_deep_supersession_resolves_without_recursion() -> None:
+    # The lexically first id points down the rest of the chain.
+    records = [_record(f"rec-{index:04}", supersedes=[f"rec-{index + 1:04}"]) for index in range(1500)]
+    records.append(_record("rec-1500"))
+    report = analyze_records(records)
+    assert [item.id for item in report.active_records] == ["rec-0000"]
+    assert len(report.superseded_by) == 1500
+
+
 def test_symlink_and_archive_export_delete(tmp_path: Path) -> None:
     root = tmp_path / "store"
     store = MemoryStore(root, "demo-project")
