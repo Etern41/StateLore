@@ -295,7 +295,8 @@ class MemoryStore:
         try:
             path = ensure_within_root(self.root, directory, canonical_root=True)
             with os.scandir(path) as entries:
-                return {entry.name[:-3] for entry in entries if entry.name.endswith(".md")}
+                names = (entry.name.casefold() for entry in entries)
+                return {name[:-3] for name in names if name.endswith(".md")}
         except FileNotFoundError:
             return set()
         except SecurityError as exc:

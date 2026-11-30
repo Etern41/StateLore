@@ -96,12 +96,15 @@ def test_legacy_transitive_predecessor_stays_retired_after_archive(tmp_path: Pat
     assert store.get_item(old.id).status == RecordStatus.SUPERSEDED
 
 
-def test_a_corrupt_archive_twin_does_not_expose_its_live_copy(tmp_path: Path) -> None:
+@pytest.mark.parametrize("suffix", [".md", ".MD"])
+def test_a_corrupt_archive_twin_does_not_expose_its_live_copy(tmp_path: Path, suffix: str) -> None:
     store = MemoryStore(tmp_path / "store", "demo")
     old = store.add_record(kind=RecordKind.FACT, title="Withdrawn layout")
     assert old.file_path is not None
     original = old.file_path.read_bytes()
     archived = store.archive_item(old.id, retract=True)
+    if suffix != archived.suffix:
+        archived = archived.rename(archived.with_suffix(".tmp")).rename(archived.with_suffix(suffix))
     old.file_path.write_bytes(original)
     archived.write_text("Interrupted legacy retraction", encoding="utf-8")
     assert not store.search_records(query="Withdrawn layout")
