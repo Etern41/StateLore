@@ -172,6 +172,8 @@ def record_store_approval(
     if _belongs_to_other_user_store(resolved, project_id):
         raise UsageError("That directory is another project's managed store. Choose a separate directory to connect.")
     root = config_dir.resolve()
+    if path_is_inside(root, resolved):
+        raise UsageError("The connected directory must keep the private StateLore configuration outside its tree.")
     with store_lock(root):
         identity = store_identity(resolved)
         if expected_identity != "inspect" and identity != expected_identity:

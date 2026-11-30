@@ -6,9 +6,10 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from statelore.errors import ConflictError, SecurityError, StateLoreError, StoreError
 from statelore.paths import normalize_portable_path, validate_safe_slug
@@ -43,8 +44,10 @@ class StoreJournal:
     def __init__(self, root: Path, journal_dir: Path | None, verify_authority: Callable[[], None]) -> None:
         self.root = root
         self.directory = root if journal_dir is None else journal_dir
+        self.external = journal_dir is not None
         filename = ".transaction.json" if journal_dir is None else f"{_digest(normalize_portable_path(root))}.json"
         self.path = self.directory / filename
+        self.marker = root / ".transaction.json"
         self.verify_authority = verify_authority
 
     def _item_path(self, relative: str) -> Path:
@@ -54,16 +57,40 @@ class StoreJournal:
         validate_safe_slug(item.stem, field_name="transaction item ID")
         return self.root.joinpath(*item.parts)
 
-    def _state(self) -> tuple[str, list[_Edit], tuple[int, int] | None]:
+    @staticmethod
+    def _read_document(directory: Path, path: Path) -> dict[str, Any] | None:
         try:
-            self.path.lstat()
+            path.lstat()
         except FileNotFoundError:
-            return "legacy", [], None
+            return None
         try:
-            data = json.loads(safe_read_text(self.directory, self.path, max_bytes=_MAX_BYTES))
+            data = json.loads(safe_read_text(directory, path, max_bytes=_MAX_BYTES))
+            if not isinstance(data, dict):
+                raise ValueError("invalid transaction document")
             generation = data["generation"]
             if data["version"] != 1 or uuid.UUID(hex=generation).hex != generation:
                 raise ValueError("invalid version or generation")
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
+            raise StoreError("Store transaction is malformed. Preserve the journal and check the store before retrying.") from exc
+        return data
+
+    def _state(self) -> tuple[str, list[_Edit], tuple[int, int] | None]:
+        data = self._read_document(self.root, self.marker)
+        if data is None:
+            return "legacy", [], None
+        generation = str(data["generation"])
+        if data.get("external_pending") is True:
+            intent = self._read_document(self.directory, self.path) if self.external else None
+            if not intent or intent["generation"] != generation or not intent.get("edits"):
+                latest = self._read_document(self.root, self.marker)
+                if latest and not latest.get("external_pending") and not latest.get("edits"):
+                    return str(latest["generation"]), [], None
+                raise StoreError("A connected-store write is pending. Reopen it from the operator profile that began the write.")
+            data = intent
+        elif self.external and data.get("edits"):
+            raise StoreError("A local-store write is pending. Reopen it from the original user store before connecting this directory.")
+
+        try:
             edits = [_Edit(**entry) for entry in data.get("edits", [])]
             for edit in edits:
                 self._item_path(edit.path)
@@ -77,7 +104,7 @@ class StoreJournal:
                 raise ValueError("invalid store identity")
         except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
             raise StoreError("Store transaction is malformed. Preserve the journal and check the store before retrying.") from exc
-        return str(generation), edits, (identity[0], identity[1]) if edits else None
+        return generation, edits, (identity[0], identity[1]) if edits else None
 
     @staticmethod
     def _validate_content(content: object) -> None:
@@ -95,11 +122,12 @@ class StoreJournal:
         stat = self.root.stat()
         return stat.st_dev, stat.st_ino
 
-    def _publish(self, document: dict[str, object]) -> None:
+    @staticmethod
+    def _publish(directory: Path, path: Path, document: dict[str, object]) -> None:
         content = json.dumps({"version": 1, **document}, ensure_ascii=False, separators=(",", ":"))
         if len(content.encode("utf-8")) > _MAX_BYTES:
             raise StoreError("Store transaction exceeds the journal size limit. Save smaller changes.")
-        atomic_write_text(self.directory, self.path, content)
+        atomic_write_text(directory, path, content)
 
     def _apply(self, generation: str, edits: list[_Edit], identity: tuple[int, int] | None) -> None:
         self.verify_authority()
@@ -127,7 +155,11 @@ class StoreJournal:
                     raise StoreError(f"Cannot remove store item {path.name}: {exc}") from exc
             else:
                 atomic_write_text(self.root, path, after)
-        self._publish({"generation": generation})
+        self.verify_authority()
+        self._publish(self.root, self.marker, {"generation": generation})
+        if self.external:
+            with suppress(OSError, StoreError, SecurityError):
+                safe_unlink(self.directory, self.path)
 
     def recover_locked(self) -> None:
         self.verify_authority()
@@ -136,7 +168,8 @@ class StoreJournal:
             self._apply(generation, edits, identity)
 
     def has_pending_write(self) -> bool:
-        return bool(self._state()[1])
+        data = self._read_document(self.root, self.marker)
+        return bool(data and (data.get("edits") or data.get("external_pending")))
 
     def commit_locked(self, changes: list[MarkdownChange]) -> None:
         self.verify_authority()
@@ -150,7 +183,11 @@ class StoreJournal:
             entries.append(_Edit(relative, change.before_digest, change.contents))
         generation = uuid.uuid4().hex
         identity = self._identity()
-        self._publish({"generation": generation, "root_identity": identity, "edits": [asdict(edit) for edit in entries]})
+        document: dict[str, object] = {"generation": generation, "root_identity": identity, "edits": [asdict(edit) for edit in entries]}
+        self._publish(self.directory, self.path, document)
+        if self.external:
+            self.verify_authority()
+            self._publish(self.root, self.marker, {"generation": generation, "external_pending": True})
         self._apply(generation, entries, identity)
 
     def read_consistent(self, read: Callable[[], _T]) -> _T:

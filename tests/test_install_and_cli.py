@@ -191,6 +191,30 @@ def test_partial_rollback_keeps_completed_restores_and_the_journal(tmp_path: Pat
     assert journal.is_file()
 
 
+def test_noop_setup_preserves_the_previous_rollback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from statelore.skill_assets import load_bundled_skill_files
+
+    project = tmp_path / "project"
+    project.mkdir()
+    config = tmp_path / "config"
+    current = load_bundled_skill_files()
+    previous = {**current, "SKILL.md": current["SKILL.md"] + "\nA prior bundled instruction.\n"}
+    monkeypatch.setattr("statelore.installer.load_bundled_skill_files", lambda: previous)
+    baseline = plan_install(scope="project", workspace=project, targets=["generic"], config_dir=config)
+    apply_plan(baseline, config_dir=config)
+    monkeypatch.setattr("statelore.installer.load_bundled_skill_files", lambda: current)
+    upgrade = plan_install(scope="project", workspace=project, targets=["generic"], config_dir=config)
+    apply_plan(upgrade, config_dir=config)
+    manifest_before = upgrade.manifest_path.read_bytes()
+    repeat = plan_install(scope="project", workspace=project, targets=["generic"], config_dir=config)
+    assert all(change.action == "skip" for change in repeat.changes)
+    apply_plan(repeat, config_dir=config)
+    assert upgrade.manifest_path.read_bytes() == manifest_before
+    rollback_install(upgrade.manifest_path, config_dir=config)
+    skill = project / ".agents" / "skills" / "statelore" / "SKILL.md"
+    assert skill.read_text(encoding="utf-8") == previous["SKILL.md"]
+
+
 def test_uninstall_leaves_an_oversized_managed_file(tmp_path: Path) -> None:
     workspace = tmp_path / "project"
     workspace.mkdir()

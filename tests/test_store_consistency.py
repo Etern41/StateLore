@@ -94,3 +94,61 @@ def test_legacy_transitive_predecessor_stays_retired_after_archive(tmp_path: Pat
     store.archive_item(latest.id)
     assert not store.search_records(query="Original layout")
     assert store.get_item(old.id).status == RecordStatus.SUPERSEDED
+
+
+def test_a_corrupt_archive_twin_does_not_expose_its_live_copy(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    old = store.add_record(kind=RecordKind.FACT, title="Withdrawn layout")
+    assert old.file_path is not None
+    original = old.file_path.read_bytes()
+    archived = store.archive_item(old.id, retract=True)
+    old.file_path.write_bytes(original)
+    archived.write_text("Interrupted legacy retraction", encoding="utf-8")
+    assert not store.search_records(query="Withdrawn layout")
+    assert store.load_snapshot().errors
+
+
+def test_read_generation_is_shared_across_local_and_approved_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from statelore.safe_fs import iter_safe_files
+
+    private = MemoryStore(tmp_path / "store", "demo")
+    original = private.add_record(kind=RecordKind.DECISION, title="Old package format")
+    approved = MemoryStore(private.root, "demo", journal_dir=tmp_path / "approval-profile")
+    replaced = False
+
+    def replace_during_scan(root: Path, directory: Path, **kwargs: object) -> list[Path]:
+        nonlocal replaced
+        paths = iter_safe_files(root, directory, **kwargs)
+        if directory == approved.records_dir and not replaced:
+            replaced = True
+            private.add_record(kind=RecordKind.DECISION, title="New package format", supersedes=[original.id])
+        return paths
+
+    monkeypatch.setattr("statelore.store.iter_safe_files", replace_during_scan)
+    assert [record.title for record, _ in approved.search_records(query="package format")] == ["New package format"]
+
+
+def test_only_original_operator_can_replay_connected_store_intent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "store"
+    approved = MemoryStore(root, "demo", journal_dir=tmp_path / "profile-one")
+    other_profile = MemoryStore(root, "demo", journal_dir=tmp_path / "profile-two")
+    normal = MemoryStore(root, "demo")
+    original = os.replace
+
+    def stop_before_record(source: str, target: str) -> None:
+        if Path(target).name == "rec-pending.md":
+            raise OSError("simulated failure after pending publication")
+        original(source, target)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "replace", stop_before_record)
+        with pytest.raises(StoreError, match="simulated failure"):
+            approved.add_record(kind=RecordKind.FACT, title="Complete on restart", record_id="rec-pending")
+
+    assert "Complete on restart" not in (root / ".transaction.json").read_text(encoding="utf-8")
+    for observer in (other_profile, normal):
+        with pytest.raises(StoreError, match="operator profile"):
+            observer.load_snapshot()
+    assert approved.get_item("rec-pending").title == "Complete on restart"
+    assert normal.get_item("rec-pending").title == "Complete on restart"
+    assert not list((tmp_path / "profile-one").glob("*.json"))

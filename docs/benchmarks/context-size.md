@@ -1,5 +1,11 @@
 # Context size for a synthetic resume task
 
+## 0.3.0rc1
+
+On the same 82-record fixture, `o200k_base` with tiktoken 0.14.0 counted 187 brief tokens, 343 skill tokens, 33 hook reminder tokens, and 67 managed instruction block tokens. The brief included the planted decision, negative result, and next step. The manual handoff used 53 tokens. The historical v0.2.0 run measured 213 brief tokens and 1141 skill tokens. These counts reflect individual texts. Host discovery and provider usage depend on the host and the turn.
+
+The remainder of this document preserves the published baseline.
+
 Tokenizer: `o200k_base` from tiktoken, when installed. These are tokenizer counts.
 They are not provider invoices, cached tokens, reasoning tokens, quota, or a live agent.
 

@@ -1,0 +1,572 @@
+{
+  "baseline_commit": "5b16000709d942db57e03d76c6f6e4e979971e53",
+  "candidate_commit": "ddab1de95922eb8d6229491b20d64392be22a8e0",
+  "fixture_sha256": "27a83e862f8cf867a8b310a6b6d0c168254c040d53c2548b33ac091cac5650e1",
+  "seed": 20261203,
+  "label_origin": "Author-labelled synthetic queries frozen before the differential run. No human relevance judgments or model calls.",
+  "records": 28,
+  "case_count": 23,
+  "k": 5,
+  "runs": {
+    "baseline": {
+      "source_package_sha256": "5b3c65d016867f9c04c0ef7ae33be5fd6d2345515043c1152fa21afbf24ea405",
+      "version": "0.2.0",
+      "cases": [
+        {
+          "id": "proxy-rollover",
+          "brief": [
+            "rec-ca-drill",
+            "rec-ca-rollover",
+            "rec-proxy-phase"
+          ],
+          "search": [
+            "rec-ca-drill"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "quota-header",
+          "brief": [
+            "rec-quota-observation",
+            "rec-quota-window",
+            "rec-retry-dns",
+            "rec-ca-drill"
+          ],
+          "search": [
+            "rec-quota-window",
+            "rec-quota-observation"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "project-path",
+          "brief": [
+            "rec-windows-color",
+            "rec-windows-path"
+          ],
+          "search": [
+            "rec-windows-path",
+            "rec-windows-color"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "batch-throughput",
+          "brief": [
+            "rec-batch-default",
+            "rec-batch-negative",
+            "rec-zip-bench"
+          ],
+          "search": [
+            "rec-batch-negative",
+            "rec-batch-default"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "freshness-clock",
+          "brief": [
+            "rec-poll-fact",
+            "rec-freshness-clock"
+          ],
+          "search": [
+            "rec-freshness-clock",
+            "rec-poll-fact"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "checkpoint-error",
+          "brief": [
+            "rec-missing-checkpoint"
+          ],
+          "search": [
+            "rec-missing-checkpoint"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "duplicate-event",
+          "brief": [
+            "rec-dedup-decision"
+          ],
+          "search": [
+            "rec-dedup-decision"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "git-checkout",
+          "brief": [
+            "rec-default-git",
+            "rec-windows-path"
+          ],
+          "search": [
+            "rec-default-git"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "technical-quota-id",
+          "brief": [
+            "rec-quota-window"
+          ],
+          "search": [
+            "rec-quota-window"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "record-id",
+          "brief": [
+            "rec-windows-path"
+          ],
+          "search": [
+            "rec-windows-path"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "ru-reconcile",
+          "brief": [
+            "rec-ru-reconcile",
+            "rec-ru-backup"
+          ],
+          "search": [
+            "rec-ru-reconcile"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "ru-negative",
+          "brief": [
+            "rec-ru-negative"
+          ],
+          "search": [
+            "rec-ru-negative"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "cafe-nfd",
+          "brief": [
+            "rec-strasse-address",
+            "rec-cafe-policy"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "strasse-fold",
+          "brief": [
+            "rec-strasse-address"
+          ],
+          "search": [
+            "rec-strasse-address"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "quotas-paraphrase",
+          "brief": [
+            "rec-cafe-policy",
+            "rec-quota-window",
+            "rec-default-git",
+            "rec-dedup-decision",
+            "rec-batch-default"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "batch-paraphrase",
+          "brief": [
+            "rec-ca-drill",
+            "rec-batch-negative"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "ru-reconcile-paraphrase",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "dedup-paraphrase",
+          "brief": [
+            "rec-staging-bucket",
+            "rec-dedup-decision",
+            "rec-proxy-phase",
+            "rec-default-git",
+            "rec-encryption-format"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "unrelated-object",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "unsupported-broker",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "retired-mercury",
+          "brief": [
+            "rec-encryption-format"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "retracted-spooler",
+          "brief": [],
+          "search": [
+            "rec-eager-spooler"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": [
+            "rec-eager-spooler"
+          ]
+        },
+        {
+          "id": "unestablished-combination",
+          "brief": [
+            "rec-encryption-format",
+            "rec-ntp-source"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        }
+      ],
+      "metrics": {
+        "brief": {
+          "positive_queries": 18,
+          "recall_at_5": 0.8888888888888888,
+          "mrr_at_5": 0.7777777777777778,
+          "no_match_queries": 5,
+          "correct_abstentions": 3,
+          "abstention_rate": 0.6,
+          "queries_with_ineligible_hits": 0
+        },
+        "search": {
+          "positive_queries": 18,
+          "recall_at_5": 0.6944444444444444,
+          "mrr_at_5": 0.7222222222222222,
+          "no_match_queries": 5,
+          "correct_abstentions": 4,
+          "abstention_rate": 0.8,
+          "queries_with_ineligible_hits": 1
+        }
+      }
+    },
+    "candidate": {
+      "source_package_sha256": "fba548e47be46fe55f297471399b06f43c5b851774355c24031bc711b1664605",
+      "version": "0.3.0rc1",
+      "cases": [
+        {
+          "id": "proxy-rollover",
+          "brief": [
+            "rec-ca-drill",
+            "rec-ca-rollover",
+            "rec-proxy-phase"
+          ],
+          "search": [
+            "rec-ca-drill"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "quota-header",
+          "brief": [
+            "rec-quota-window",
+            "rec-quota-observation",
+            "rec-retry-dns",
+            "rec-ca-drill"
+          ],
+          "search": [
+            "rec-quota-window",
+            "rec-quota-observation"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "project-path",
+          "brief": [
+            "rec-windows-path",
+            "rec-windows-color"
+          ],
+          "search": [
+            "rec-windows-path",
+            "rec-windows-color"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "batch-throughput",
+          "brief": [
+            "rec-batch-negative",
+            "rec-batch-default",
+            "rec-zip-bench"
+          ],
+          "search": [
+            "rec-batch-negative",
+            "rec-batch-default"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "freshness-clock",
+          "brief": [
+            "rec-freshness-clock",
+            "rec-poll-fact"
+          ],
+          "search": [
+            "rec-freshness-clock",
+            "rec-poll-fact"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "checkpoint-error",
+          "brief": [
+            "rec-missing-checkpoint"
+          ],
+          "search": [
+            "rec-missing-checkpoint"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "duplicate-event",
+          "brief": [
+            "rec-dedup-decision"
+          ],
+          "search": [
+            "rec-dedup-decision"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "git-checkout",
+          "brief": [
+            "rec-default-git",
+            "rec-windows-path"
+          ],
+          "search": [
+            "rec-default-git"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "technical-quota-id",
+          "brief": [
+            "rec-quota-window"
+          ],
+          "search": [
+            "rec-quota-window"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "record-id",
+          "brief": [
+            "rec-windows-path"
+          ],
+          "search": [
+            "rec-windows-path"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "ru-reconcile",
+          "brief": [
+            "rec-ru-reconcile",
+            "rec-ru-backup"
+          ],
+          "search": [
+            "rec-ru-reconcile"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "ru-negative",
+          "brief": [
+            "rec-ru-negative"
+          ],
+          "search": [
+            "rec-ru-negative"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "cafe-nfd",
+          "brief": [
+            "rec-cafe-policy",
+            "rec-strasse-address"
+          ],
+          "search": [
+            "rec-cafe-policy"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "strasse-fold",
+          "brief": [
+            "rec-strasse-address"
+          ],
+          "search": [
+            "rec-strasse-address"
+          ],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "quotas-paraphrase",
+          "brief": [
+            "rec-quota-window",
+            "rec-cafe-policy",
+            "rec-default-git",
+            "rec-dedup-decision",
+            "rec-batch-default"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "batch-paraphrase",
+          "brief": [
+            "rec-ca-drill",
+            "rec-batch-negative"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "ru-reconcile-paraphrase",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "dedup-paraphrase",
+          "brief": [
+            "rec-dedup-decision",
+            "rec-staging-bucket",
+            "rec-proxy-phase",
+            "rec-default-git",
+            "rec-encryption-format"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "unrelated-object",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "unsupported-broker",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "retired-mercury",
+          "brief": [
+            "rec-encryption-format"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "retracted-spooler",
+          "brief": [],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        },
+        {
+          "id": "unestablished-combination",
+          "brief": [
+            "rec-encryption-format",
+            "rec-ntp-source"
+          ],
+          "search": [],
+          "brief_ineligible": [],
+          "search_ineligible": []
+        }
+      ],
+      "metrics": {
+        "brief": {
+          "positive_queries": 18,
+          "recall_at_5": 0.8888888888888888,
+          "mrr_at_5": 0.9166666666666666,
+          "no_match_queries": 5,
+          "correct_abstentions": 3,
+          "abstention_rate": 0.6,
+          "queries_with_ineligible_hits": 0
+        },
+        "search": {
+          "positive_queries": 18,
+          "recall_at_5": 0.75,
+          "mrr_at_5": 0.7777777777777778,
+          "no_match_queries": 5,
+          "correct_abstentions": 5,
+          "abstention_rate": 1,
+          "queries_with_ineligible_hits": 0
+        }
+      }
+    }
+  }
+}

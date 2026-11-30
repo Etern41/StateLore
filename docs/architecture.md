@@ -13,7 +13,7 @@ OS data directory
     records/*.md
     handoffs/*.md
     archive/
-    .transaction.json          clean generation or pending private write
+    .transaction.json          shared generation and pending marker
     cache/                     optional diagnostics; safe to delete
 
 OS config directory
@@ -66,4 +66,4 @@ Without Git, identity is the normalized path. Windows `C:\Users\demo\repo` and W
 
 The core uses the standard library and has no server, daemon, or external index. Directory checks reject parent traversal, symlinks, and reparse points within the selected store.
 
-Readers scan Markdown so a manual edit with an unchanged size and modification time remains visible. The journal fences coordinated writes on one local filesystem. Pending intent carries expected file contents by hash and is replayed under the lock. An unexpected edit leaves the transaction pending for inspection. Corrupt records are reported and skipped when the rest of the view can be read safely.
+Readers scan Markdown so a manual edit with an unchanged size and modification time remains visible. The physical store has one generation fence across connection paths. Pending intent carries expected file contents by hash and is replayed under the lock. For a connected store, this intent stays in the operator's configuration and the store holds its generation marker. A different profile cannot replay that intent. An unexpected edit leaves the transaction pending for inspection. An unreadable archive entry still suppresses a same-ID live copy.

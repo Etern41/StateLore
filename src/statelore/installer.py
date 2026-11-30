@@ -692,7 +692,19 @@ def apply_plan(
                 f"An earlier install was interrupted ({journal}). "
                 "Run `statelore rollback` before installing again."
             )
-        backup_root = cfg / "backups" / f"{_now_stamp()}-{plan.scope}"
+        prior = _load_manifest(plan.manifest_path)
+        if prior is not None and all(change.action == "skip" for change in plan.changes):
+            known = _manifest_index(prior)
+            if (
+                prior.get("scope") == plan.scope
+                and prior.get("allowed_root") == str(allowed)
+                and prior.get("workspace") == (str(plan.workspace) if plan.workspace else None)
+                and prior.get("targets") == plan.targets
+                and set(known) == {str(change.path) for change in plan.changes}
+                and all(known[str(change.path)].get("sha256") == change.previous_sha256 for change in plan.changes)
+            ):
+                return prior
+        backup_root = cfg / "backups" / f"{_now_stamp()}-{plan.scope}-{secrets.token_hex(4)}"
         entries: list[dict[str, Any]] = []
         journal_payload: dict[str, Any] = {
             "schema_version": MANIFEST_VERSION,

@@ -14,6 +14,7 @@ Directory layout inside a project store:
 from __future__ import annotations
 
 import json
+import os
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
@@ -225,13 +226,13 @@ class MemoryStore:
         archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
         archived_handoffs = self._load_handoffs_from_dir(self.archive_handoffs_dir, snap.errors)
         if snap.records:
-            archives = {record.id for record in archived_records}
+            archives = self._archive_ids(self.archive_records_dir)
             for record in snap.records:
                 if record.id in archives:
                     snap.errors.append(LoadError(f"records/{record.id}.md", "An archive copy takes precedence over this live copy.", "record"))
             snap.records = [record for record in snap.records if record.id not in archives]
         if snap.handoffs:
-            archives = {handoff.id for handoff in archived_handoffs}
+            archives = self._archive_ids(self.archive_handoffs_dir)
             for handoff in snap.handoffs:
                 if handoff.id in archives:
                     snap.errors.append(LoadError(f"handoffs/{handoff.id}.md", "An archive copy takes precedence over this live copy.", "handoff"))
@@ -288,15 +289,17 @@ class MemoryStore:
         snap.records = list(live_records.values())
         snap.handoffs = list(live_handoffs.values())
 
-    def _archive_ids(self, directory: Path, errors: list[LoadError]) -> set[str]:
-        problems: list[str] = []
+    def _archive_ids(self, directory: Path) -> set[str]:
+        # The existence of an archive name prevents a legacy live twin from resurfacing.
+        # Even an unreadable archive must not be treated as authorization to expose its twin.
         try:
-            paths = iter_safe_files(self.root, directory, errors=problems)
+            path = ensure_within_root(self.root, directory, canonical_root=True)
+            with os.scandir(path) as entries:
+                return {entry.name[:-3] for entry in entries if entry.name.endswith(".md")}
+        except FileNotFoundError:
+            return set()
         except SecurityError as exc:
             raise StoreError(f"Cannot verify the archive boundary: {exc}") from exc
-        for problem in problems:
-            errors.append(LoadError(str(directory.relative_to(self.root)), problem, "security"))
-        return {path.stem for path in paths}
 
     def _guard_secrets(self, text: str, *, allow_sensitive: bool) -> None:
         if allow_sensitive:
@@ -360,7 +363,7 @@ class MemoryStore:
             snap.records = self._load_records_from_dir(self.records_dir, snap.errors)
             if clean_supersedes:
                 snap.archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
-            archived_ids = self._archive_ids(self.archive_records_dir, snap.errors)
+            archived_ids = self._archive_ids(self.archive_records_dir)
             snap.records = [record for record in snap.records if record.id not in archived_ids]
             existing_by_id = {r.id: r for r in (*snap.records, *snap.archived_records)}
 
@@ -626,7 +629,7 @@ class MemoryStore:
             self._journal.recover_locked()
             snap = StoreSnapshot()
             snap.handoffs = self._load_handoffs_from_dir(self.handoffs_dir, snap.errors)
-            archived_ids = self._archive_ids(self.archive_handoffs_dir, snap.errors)
+            archived_ids = self._archive_ids(self.archive_handoffs_dir)
             snap.handoffs = [handoff for handoff in snap.handoffs if handoff.id not in archived_ids]
             now = utc_now_iso()
             new_id = validate_safe_slug(handoff_id, field_name="id") if handoff_id else generate_id("ho")

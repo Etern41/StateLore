@@ -20,6 +20,26 @@ Each series uses 30 samples after two discarded warmups. At 10,000 records, the 
 
 The fixture seed is `20261130`. The corpus has 90% active and 10% archived Markdown records, plus one handoff referencing three records at nonzero scales. The search hits three planted records. Every fixture uses a separate local Git repository with fixed commit metadata. Fixture creation is outside the timed intervals. The artifact records record sizes and hashes. The hash covers record filenames and bytes. Handoff metadata includes each temporary checkout's identity.
 
+## End-to-end release candidate
+
+The release candidate measurements use `0.3.0rc1` source commit `ddab1de95922eb8d6229491b20d64392be22a8e0` from its own Git archive. They use the same Windows host, corpus hashes, repetition counts, and timed operations as the baseline. The two versions ran in separate sessions. Other packaging and WSL checks proceeded in parallel during candidate qualification, so host-wide load was uncontrolled. The [candidate artifact](../../benchmarks/results/rc-candidate-ddab1de.json) holds the raw samples and item counts.
+
+| Operation | 0 records | 100 records | 1,000 records | 10,000 records |
+| --- | ---: | ---: | ---: | ---: |
+| `--version` | 28.5 / 31.9 | | | |
+| First hook on empty store | 138.6 / 146.3 | | | |
+| Repeated identical hook | 138.0 / 147.3 | 137.1 / 151.7 | 142.2 / 158.8 | 148.7 / 179.5 |
+| `brief --task known-task` | 193.7 / 225.6 | 232.9 / 253.6 | 524.9 / 542.1 | 3,579.4 / 3,780.5 |
+| `search` | 139.9 / 151.9 | 177.1 / 193.7 | 467.1 / 494.6 | 3,443.2 / 3,532.6 |
+| `note` | 199.4 / 229.1 | 233.0 / 267.3 | 488.8 / 517.0 | 3,167.3 / 3,456.8 |
+| `handoff` | 230.4 / 260.3 | 234.8 / 259.3 | 227.1 / 240.6 | 228.8 / 251.3 |
+
+Each cell shows p50 / p95 in milliseconds. As in the baseline, the four expensive 10,000-record series use five observations each. The first empty event and identical-event replays emit `{}` and leave `sessions.json` untouched in every measured sample. The 100 ms hook latency stretch was missed. The default known-task CLI path is 2.26× faster at 1,000 records and 2.52× faster at 10,000 by p95, with observed p95 above the 250 ms and 500 ms goals respectively.
+
+At 1,000 and 10,000 records, note p95 improves 2.93× and 3.85×. Handoff p95 improves 5.92× and 65.89×. Search p95 improves 1.71× and 1.69×, below the 2× aim. Every measured 0- and 100-record p95 improves on this host.
+
+The separate candidate profile counted two Git subprocesses and zero fixture write opens on both empty and identical-event hooks. In the first profiled 1,000-record sample, known-task recovery and search each open 1,001 Markdown files. The default recovery path still scans the corpus. Note opens 901 Markdown files and holds its main lock for 317.6 ms. Handoff opens two Markdown files and holds its main lock for 20.3 ms. The measured stores contain zero bytes of derived cache files. On the shared-topic probe the candidate's default-budget JSON returns `ho-fixture` and three active records.
+
 ## Work performed by the baseline
 
 - The first empty hook and the identical-event replay each return `{}`. Each rewrites `sessions.json`. The process audit counted 10 Git subprocesses for the first empty event and 5 for replay.
@@ -36,6 +56,19 @@ Python CPU and peak working-set measurements use Windows process counters and co
 A separate in-process spike used the unchanged 0.2.0 source and compared guarded scanning, a compact JSON projection, and SQLite FTS5. Strict JSON and FTS5 paths opened and hashed the canonical files, including archived files, before query and recovery. At 1,000 records, guarded plain search took 909 ms, JSON with reconciliation took 644 ms, and FTS5 with reconciliation took 445 ms, with three search samples per strategy. At 10,000 records the corresponding single observations were 9,478 ms, 7,984 ms, and 6,427 ms. The median prepared FTS5 lookup alone took about 0.04 ms at 10,000 records over 30 samples. A prepared direct resume with a verified current handoff and related IDs took about 6.6 ms in the same experimental setup.
 
 Both prototypes caught a same-size edit whose mtime was restored. FTS5 missed `metadata recon`, which baseline substring search returns. The spike evaluated selected fixture queries under warmed, uncontrolled OS caches. It did not qualify complete ranking parity, concurrent mutations, or direct recovery without a verified generation. The RC uses canonical scanning for strict search. Removing eager per-write index rebuild avoids a full canonical pass while preserving substring semantics. The prototype timings describe the cost of validating mutable inputs and have a separate scope from the release CLI table.
+
+## Frozen retrieval quality
+
+The [labelled fixture](../../benchmarks/fixtures/retrieval-holdout.json) contains 28 synthetic project records and 23 independently authored queries. The seed `20261203` fixes the fixture write order. The labels were frozen before running the differential evaluation. The evaluator serializes the store once through the 0.2.0 package and gives each source snapshot a separate copy. It calls the actual `build_brief` and `MemoryStore.search_records` APIs in separate subprocesses. The comparison covers baseline 0.2.0 and RC `ddab1de95922eb8d6229491b20d64392be22a8e0`. The [quality artifact](../../benchmarks/results/rc-retrieval-holdout.json) records source hashes and every ranked result.
+
+| API | Recall@5 baseline / RC | MRR@5 baseline / RC | Correct abstentions baseline / RC | Queries with ineligible hits baseline / RC |
+| --- | ---: | ---: | ---: | ---: |
+| `build_brief` | .889 / .889 | .778 / .917 | 3/5 / 3/5 | 0 / 0 |
+| `MemoryStore.search_records` | .694 / .750 | .722 / .778 | 4/5 / 5/5 | 1 / 0 |
+
+Recall@5 averages the share of labelled records found for each of the 18 positive queries. MRR@5 averages the reciprocal rank of the first labelled hit over those same queries, with zero for a miss. The five no-match labels count as correct abstentions when the API returns an empty record list. Ineligible hits include archived, retracted, or superseded records on these default retrieval paths.
+
+The RC ranks the quota decision and the batch throughput negative result ahead of their companion records in the brief. Search matches the decomposed `Café` query and excludes the retracted spooler record. Both versions of the brief return unrelated active results for the retired Mercury query and the unsupported NTP/encryption combination. The corpus covers ordinary queries, record and technical IDs, Cyrillic, Unicode normalization, paraphrases, and distractors. These are author labels from a small synthetic corpus. Human relevance assessment, model grounding, and live agent behavior are outside this evaluation.
 
 ## Reproduce
 
@@ -54,11 +87,23 @@ py -3.12 -B benchmarks/rc_performance.py --src "$scratch/baseline/src" --commit 
 
 Repeat each command for a candidate archive with `--src` pointing to its `src` directory, `--commit` set to its full SHA, and `--fixture-src` pointing to the baseline archive's `src`. Use a distinct output path and compare the recorded fixture hashes. The runner verifies result shape and planted matches, then writes JSON without workspace paths or command output. An interrupted run can leave partial samples in the output JSON.
 
+Use both archives to reproduce the retrieval evaluation.
+
+```powershell
+$candidateCommit = 'ddab1de95922eb8d6229491b20d64392be22a8e0'
+New-Item -ItemType Directory -Path "$scratch/candidate" | Out-Null
+git archive --format=tar --output "$scratch/candidate.tar" $candidateCommit
+tar -xf "$scratch/candidate.tar" -C "$scratch/candidate"
+py -3.12 -B benchmarks/retrieval_holdout.py --baseline-src "$scratch/baseline/src" --candidate-src "$scratch/candidate/src" --out "$scratch/retrieval-holdout.json"
+```
+
 Run the separate baseline diagnosis for audit counters, in-process operations, and stale/corrupt probes.
 
 ```powershell
 py -3.12 -B benchmarks/rc_performance.py --src "$scratch/baseline/src" --commit $baselineCommit --profile --probe-baseline-cache --scales 0 100 1000 --repetitions 3 --warmups 1 --out "$scratch/baseline-profile.json"
 py -3.12 -B benchmarks/rc_performance.py --src "$scratch/baseline/src" --commit $baselineCommit --shared-topics --scales 100 --ops resume --repetitions 1 --warmups 0 --out "$scratch/shared-topics.json"
+py -3.12 -B benchmarks/rc_performance.py --src "$scratch/candidate/src" --commit $candidateCommit --fixture-src "$scratch/baseline/src" --profile --skip-algorithm --scales 0 1000 --repetitions 3 --warmups 1 --out "$scratch/candidate-profile.json"
+py -3.12 -B benchmarks/rc_performance.py --src "$scratch/candidate/src" --commit $candidateCommit --fixture-src "$scratch/baseline/src" --shared-topics --scales 100 --ops resume --repetitions 1 --warmups 0 --out "$scratch/candidate-shared-topics.json"
 ```
 
 To repeat the offline installation series, build the wheel once with `uv build --offline --wheel` against the baseline archive. For each sample use `uv venv --offline` with the measured Python, `uv pip install --offline --python` on that venv's interpreter, and `statelore --format json install --scope project --targets generic,codex` in a fresh temporary project. Apply the plan in a second invocation with `--yes PLAN_ID`. Use an isolated `STATELORE_HOME` for every repeat and record the combined wall time of the four steps. Discard the first two samples before taking thirty measurements.
