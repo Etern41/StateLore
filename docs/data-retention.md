@@ -9,6 +9,7 @@ StateLore stores what you explicitly write. It does not import chat transcripts,
 - A bounded local cache log for each explicit `run` command. Command arguments are omitted.
 - If you install integrations: a manifest, backups of replaced files, and an uninstall receipt. Those live in the config directory, not in the store.
 - Git metadata on a record is the branch name and the commit id of the workspace at write time, unless you passed `--no-git`. It is not a copy of the repository.
+- An unreadable or ambiguous archive can obscure which legacy entries were retired. StateLore withholds live entries of the affected type until the archive can be verified. Inspect and repair the source files before retrying. The files are kept for review.
 
 Frontmatter is plain text. A person with the files can read them in an editor. Obsidian can open the directory too, if you want that. StateLore does not require it and does not sync a vault.
 

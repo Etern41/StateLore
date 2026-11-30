@@ -89,6 +89,39 @@ def test_corrupt_archive_never_exports_or_exposes_live_twin(tmp_path: Path) -> N
     assert archived.read_bytes() == b"corrupt synthetic archival copy"
 
 
+def test_corrupt_successor_cannot_reactivate_legacy_predecessor(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    prior = store.add_record(kind=RecordKind.FACT, title="Old contract", record_id="rec-old")
+    assert prior.file_path is not None
+    original = prior.file_path.read_bytes()
+    successor = store.add_record(kind=RecordKind.FACT, title="Replacement contract", supersedes=[prior.id])
+    archive_path = store.archive_item(successor.id, retract=True)
+    prior.file_path.write_bytes(original)  # Legacy predecessor that was never retired on disk.
+    assert not store.search_records(query="Old contract")
+
+    archive_path.write_text("Incomplete archived record", encoding="utf-8")
+    assert not store.search_records(query="Old contract")
+    result = build_brief(store, tmp_path)
+    assert not result.active_records
+    assert any("archive history is uncertain" in error.error for error in result.load_errors)
+    with pytest.raises(ConflictError, match="archive history"):
+        store.get_item(prior.id)
+    report = json.loads(store.export_bundle(tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert not report["records"] and report["load_errors"]
+    assert prior.file_path.read_bytes() == original
+
+
+def test_explicit_get_reports_legacy_predecessor_as_superseded(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    prior = store.add_record(kind=RecordKind.FACT, title="Old contract", record_id="rec-old")
+    assert prior.file_path is not None
+    original = prior.file_path.read_bytes()
+    successor = store.add_record(kind=RecordKind.FACT, title="Replacement contract", supersedes=[prior.id])
+    store.archive_item(successor.id, retract=True)
+    prior.file_path.write_bytes(original)
+    assert store.get_item(prior.id).status == RecordStatus.SUPERSEDED
+
+
 def test_archived_handoff_is_hidden_and_ambiguity_is_reported(tmp_path: Path) -> None:
     store = MemoryStore(tmp_path / "store", "demo")
     handoff = store.add_handoff(

@@ -194,6 +194,8 @@ class MemoryStore:
         registry: dict[str, list[Path]],
         directories: tuple[Path, ...],
         errors: list[LoadError],
+        *,
+        unreliable_archives: set[Path] | None = None,
     ) -> list[KnowledgeRecord | Handoff]:
         items: list[KnowledgeRecord | Handoff] = []
         for item_id, paths in registry.items():
@@ -211,6 +213,8 @@ class MemoryStore:
                 if selected.parent in directories:
                     items.append(self._read_item(item_id, selected))
             except (ConflictError, MalformedRecordError, SecurityError, StoreError) as exc:
+                if unreliable_archives is not None:
+                    unreliable_archives.update(path.parent for path in paths if path.parent in self._archive_dirs)
                 errors.append(LoadError(
                     str(selected.relative_to(self.root)), str(exc), "security" if isinstance(exc, SecurityError) else "identity",
                 ))
@@ -228,7 +232,8 @@ class MemoryStore:
         registry = self._item_registry()
         archived_records: list[KnowledgeRecord] = []
         archived_handoffs: list[Handoff] = []
-        for item in self._load_items(registry, self._item_dirs, snap.errors):
+        unreliable_archives: set[Path] = set()
+        for item in self._load_items(registry, self._item_dirs, snap.errors, unreliable_archives=unreliable_archives):
             if item.file_path is None:
                 raise StoreError(f"Stored item {item.id} has no file path.")
             if isinstance(item, KnowledgeRecord):
@@ -236,6 +241,14 @@ class MemoryStore:
             else:
                 (archived_handoffs if item.file_path.parent == self.archive_handoffs_dir else snap.handoffs).append(item)
         self._reconcile_legacy(snap, archived_records, archived_handoffs)
+        # An unreadable archive can contain the only surviving retirement link
+        # for a legacy active item. Do not guess which live IDs it covered.
+        if self.archive_records_dir in unreliable_archives:
+            snap.records = [record for record in snap.records if record.status not in {RecordStatus.ACTIVE, RecordStatus.DISPUTED}]
+            snap.errors.append(LoadError("archive/records", "Record archive history is uncertain. Live records withheld.", "identity"))
+        if self.archive_handoffs_dir in unreliable_archives:
+            snap.handoffs = [handoff for handoff in snap.handoffs if not self._live(handoff)]
+            snap.errors.append(LoadError("archive/handoffs", "Handoff archive history is uncertain. Live handoffs withheld.", "identity"))
         if include_archived:
             snap.archived_records = archived_records
             snap.archived_handoffs = archived_handoffs
@@ -460,9 +473,23 @@ class MemoryStore:
         """Fetch any record or handoff (active or archived) by ID."""
         clean_id = validate_safe_slug(item_id, field_name="id")
         self._verify_approval()
-        result = self._journal.read_consistent(lambda: self._get_item(clean_id))
+        result = self._journal.read_consistent(lambda: self._get_effective_item(clean_id))
         self._verify_approval()
         return result
+
+    def _get_effective_item(self, item_id: str) -> KnowledgeRecord | Handoff:
+        item = self._get_item(item_id)
+        if not self._live(item) and item.status != RecordStatus.DISPUTED:
+            return item
+        archive_dir = self.archive_records_dir if isinstance(item, KnowledgeRecord) else self.archive_handoffs_dir
+        if not self._item_paths(archive_dir):
+            return item
+        snapshot = self._read_snapshot()
+        items: Iterable[KnowledgeRecord | Handoff] = snapshot.records if isinstance(item, KnowledgeRecord) else snapshot.handoffs
+        for candidate in items:
+            if candidate.id == item_id:
+                return candidate
+        raise ConflictError(f"Cannot establish archive history for {item_id!r}. Check the source store before retrying.")
 
     def _get_item(
         self,

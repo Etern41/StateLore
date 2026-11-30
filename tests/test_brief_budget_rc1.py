@@ -141,3 +141,20 @@ def test_minimum_budget_preserves_unknown_operation_and_revision() -> None:
     assert "withheld=9" in text
     assert "related_unavailable=2" in text
     assert "interrupted=True" not in text
+
+
+def test_minimum_budget_never_detaches_handoff_details_from_blocked_status() -> None:
+    result = BriefResult(
+        project_id="fixture", store_path="fixture/store", workspace_root="fixture/workspace",
+        checkout_id="fixture", vcs="git", branch="main", head_sha="a" * 40, dirty_count=0,
+        handoff_status="matched", handoff_ancestry=AncestorCheck(status="no_recorded_sha"), budget_chars=500,
+        matched_handoff=Handoff(
+            id="ho-" + "i" * 14, task="t" * 14, status=HandoffStatus.BLOCKED,
+            summary="x" * 3000, next_step="Wait", risks=["Cannot continue without input."],
+            created_at="2026-02-01T00:00:00Z", updated_at="2026-02-01T00:00:00Z",
+        ),
+    )
+    document = brief_json_document(result)
+    handoff = document.get("matched_handoff") or {}
+    assert not handoff or handoff["status"] == "blocked"
+    assert len(json.dumps(document, indent=2, ensure_ascii=False) + "\n") <= 500

@@ -639,13 +639,11 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
 
     handoff = payload["matched_handoff"]
     if handoff:
-        identity = {key: handoff[key] for key in ("id", "task", "status", "store_origin")}
+        # Scope applicability and task state are independent. In particular a
+        # matched handoff can be blocked, so no details fit without its status.
+        identity = {key: handoff[key] for key in ("id", "task", "status")}
         omitted_handoff: list[str] = []
-        has_identity = add(compact, "matched_handoff", identity)
-        if not has_identity:
-            identity = {"id": handoff["id"], "task": handoff["task"]}
-            has_identity = add(compact, "matched_handoff", identity)
-        if has_identity:
+        if add(compact, "matched_handoff", identity):
             for key in _HANDOFF_GROUPS:
                 if handoff[key] and not add(identity, key, handoff[key]):
                     omitted_handoff.append(key)
