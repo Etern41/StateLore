@@ -7,6 +7,7 @@
 - Revalidate store connections against the approved directory identity. Reconfirm a connection made by an older version before using that directory.
 - Use one lexical scorer for brief and search. Preserve strict Markdown reconciliation and skip unnecessary index rebuilds.
 - Issue short lifecycle reminders, distinguish note and handoff receipts, and remove automatic follow-up turns. Bound command capture and withhold recognized credential output.
+- Explain how a matching handoff can supply details for a low-risk edit authorized by the current user. Continue to require independent evidence for consequential claims.
 
 ## 0.2.0 — 2026-11-29
 

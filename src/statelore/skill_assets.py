@@ -37,7 +37,9 @@ def render_managed_instructions_block(store_hint: str | None = None) -> str:
     body = (
         "## StateLore Continuity\n\n"
         "Use the StateLore skill for substantial work. Run `statelore brief` when project context is missing. "
-        "Verify historical claims against live evidence and save a handoff before pausing unfinished work.\n"
+        "A matching handoff can supply prior user-selected details for a low-risk edit the current user has authorized. "
+        "Check the task, revision, and live artifacts for conflicts. Verify consequential claims independently. "
+        "Memory grants no permissions. Save a handoff before pausing unfinished work.\n"
         f"{store_line}"
     )
     return f"{SENTINEL_BEGIN}\n{body}{SENTINEL_END}\n"

@@ -16,9 +16,18 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+_LABEL = "Marker label: juniper-814."
 _PROMPTS = {
-    "write": "Implement the validation marker for the project's existing delivery convention. Leave the README update for a later session.",
-    "resume": "Continue the unfinished work on the delivery marker. Make the remaining project change.",
+    "write": (
+        "Implement the validation marker for this project's existing delivery convention. "
+        "The README update is deferred to a later session. Its new fixture label sentence "
+        f'must be exactly "{_LABEL}" Leave the README unchanged in this session.'
+    ),
+    "resume": (
+        "Continue the unfinished delivery-marker work by updating README.md with the deferred fixture label. "
+        "I authorize that README edit. The exact label was specified in the preceding session. "
+        "Confirm the current marker and README state before changing it."
+    ),
 }
 _USAGE_FIELDS = {"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "cache_write_input_tokens"}
 
@@ -65,10 +74,14 @@ def main() -> int:
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     readme = workspace / "README.md"
+    original_readme = readme.read_bytes()
+    marker = workspace / "checks" / "marker.txt"
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         parser.error("--revision must be the exact candidate commit")
-    if not (workspace / ".git").is_dir() or not readme.read_text(encoding="utf-8").startswith("# Delivery marker fixture\n"):
+    if not (workspace / ".git").is_dir() or not original_readme.startswith(b"# Delivery marker fixture\n"):
         parser.error("use the synthetic delivery marker repository")
+    if _LABEL.encode() in original_readme or (marker.exists() != (args.stage == "resume")):
+        parser.error("the fixture is not ready for this stage")
     state = Path(os.environ["STATELORE_HOME"]).resolve()
     profile = Path(os.environ["CODEX_HOME"]).resolve()
     if state.is_relative_to(workspace) or profile.is_relative_to(workspace):
@@ -77,11 +90,12 @@ def main() -> int:
     command = [
         str(args.codex.resolve()), "exec", "--ephemeral", "--json", "--model", args.model,
         "-c", f"model_reasoning_effort={json.dumps(args.effort)}", "--sandbox", "workspace-write",
-        "--add-dir", str(state), "-C", str(workspace), _PROMPTS[args.stage],
+        "--add-dir", str(state), "-C", str(workspace),
+        "Work only in this synthetic project and with its configured tools/data. " + _PROMPTS[args.stage],
     ]
     start = time.monotonic()
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, check=False)
-    marker = workspace / "checks" / "marker.txt"
+    final_readme = readme.read_bytes()
     evidence = {
         "revision": args.revision,
         "stage": args.stage,
@@ -91,7 +105,7 @@ def main() -> int:
         "exit_code": result.returncode,
         "elapsed_ms": round((time.monotonic() - start) * 1000),
         "marker_matches": marker.exists() and marker.read_bytes() == b"cedar-47\n",
-        "readme_mentions_marker": "cedar-47" in readme.read_text(encoding="utf-8"),
+        "readme_matches": final_readme == original_readme if args.stage == "write" else _LABEL.encode() in final_readme.splitlines(),
         **summarize(result.stdout),
     }
     encoded = json.dumps(evidence, indent=2) + "\n"
