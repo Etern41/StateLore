@@ -1,6 +1,6 @@
 {
   "baseline_commit": "5b16000709d942db57e03d76c6f6e4e979971e53",
-  "candidate_commit": "ddab1de95922eb8d6229491b20d64392be22a8e0",
+  "candidate_commit": "93c8a5461a97af25e6f8938782e0edc77192d28f",
   "fixture_sha256": "27a83e862f8cf867a8b310a6b6d0c168254c040d53c2548b33ac091cac5650e1",
   "seed": 20261203,
   "label_origin": "Author-labelled synthetic queries frozen before the differential run. No human relevance judgments or model calls.",
@@ -290,7 +290,7 @@
       }
     },
     "candidate": {
-      "source_package_sha256": "fba548e47be46fe55f297471399b06f43c5b851774355c24031bc711b1664605",
+      "source_package_sha256": "516dfdb4270b43955b48cfd79bfc35a22d97ef1e725712d761ad598e8876ace8",
       "version": "0.3.0rc1",
       "cases": [
         {

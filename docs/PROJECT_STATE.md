@@ -12,4 +12,6 @@ Status date 2026-11-30. The last published release is [0.2.0](https://github.com
 
 ## Qualification
 
-The [compatibility matrix](compatibility.md) lists local verification and remaining host gates. The [performance report](benchmarks/rc-performance.md) gives source pins and environment details. Confirm exact-commit CI and preserve version-matched local build artifacts before grading the candidate. Release publication requires the owner's separate decision.
+The final local code checks passed on Windows Python 3.12 and WSL Python 3.12. Windows skipped the symlink case that its test account could not create. WSL ran that case. The upgrade rehearsal used the published 0.2.0 package and verified repeat setup, note preservation, and rollback from the rebuilt wheel.
+
+The [compatibility matrix](compatibility.md) records which host gates have evidence. [Performance and retrieval measurements](benchmarks/rc-performance.md) are pinned to their inputs. Known-task recovery still scans the canonical files to detect manual changes. Release publication requires the owner's separate decision.

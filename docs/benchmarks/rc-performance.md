@@ -22,23 +22,27 @@ The fixture seed is `20261130`. The corpus has 90% active and 10% archived Markd
 
 ## End-to-end release candidate
 
-The release candidate measurements use `0.3.0rc1` source commit `ddab1de95922eb8d6229491b20d64392be22a8e0` from its own Git archive. They use the same Windows host, corpus hashes, repetition counts, and timed operations as the baseline. The two versions ran in separate sessions. Other packaging and WSL checks proceeded in parallel during candidate qualification, so host-wide load was uncontrolled. The [candidate artifact](../../benchmarks/results/rc-candidate-ddab1de.json) holds the raw samples and item counts.
+The release candidate measurements use `0.3.0rc1` source commit `93c8a5461a97af25e6f8938782e0edc77192d28f` from its own Git archive. They use the same Windows host, corpus hashes, repetition counts, and timed operations as the baseline. The two versions ran in separate sessions. Other packaging and WSL checks proceeded in parallel during candidate qualification, so host-wide load was uncontrolled. The [candidate artifact](../../benchmarks/results/rc-candidate-93c8a54.json) holds the raw samples and item counts.
+
+The final code adds the archive filename case guard and bounded Git and outline reads after this timing run. Local regression tests verify those changes. The table reports the measured revision.
 
 | Operation | 0 records | 100 records | 1,000 records | 10,000 records |
 | --- | ---: | ---: | ---: | ---: |
-| `--version` | 28.5 / 31.9 | | | |
-| First hook on empty store | 138.6 / 146.3 | | | |
-| Repeated identical hook | 138.0 / 147.3 | 137.1 / 151.7 | 142.2 / 158.8 | 148.7 / 179.5 |
-| `brief --task known-task` | 193.7 / 225.6 | 232.9 / 253.6 | 524.9 / 542.1 | 3,579.4 / 3,780.5 |
-| `search` | 139.9 / 151.9 | 177.1 / 193.7 | 467.1 / 494.6 | 3,443.2 / 3,532.6 |
-| `note` | 199.4 / 229.1 | 233.0 / 267.3 | 488.8 / 517.0 | 3,167.3 / 3,456.8 |
-| `handoff` | 230.4 / 260.3 | 234.8 / 259.3 | 227.1 / 240.6 | 228.8 / 251.3 |
+| `--version` | 31.6 / 42.3 | | | |
+| First hook on empty store | 148.3 / 168.0 | | | |
+| Repeated identical hook | 144.8 / 156.4 | 139.4 / 147.0 | 141.9 / 155.5 | 146.9 / 163.5 |
+| `brief --task known-task` | 202.1 / 223.1 | 239.5 / 264.8 | 536.1 / 571.7 | 3,455.6 / 3,554.7 |
+| `search` | 142.3 / 183.0 | 181.2 / 199.9 | 483.2 / 520.9 | 3,403.4 / 3,438.9 |
+| `note` | 198.8 / 221.9 | 231.6 / 276.5 | 502.6 / 578.5 | 3,090.3 / 3,263.6 |
+| `handoff` | 223.8 / 249.9 | 229.8 / 243.2 | 232.4 / 253.0 | 219.8 / 229.6 |
 
-Each cell shows p50 / p95 in milliseconds. As in the baseline, the four expensive 10,000-record series use five observations each. The first empty event and identical-event replays emit `{}` and leave `sessions.json` untouched in every measured sample. The 100 ms hook latency stretch was missed. The default known-task CLI path is 2.26× faster at 1,000 records and 2.52× faster at 10,000 by p95, with observed p95 above the 250 ms and 500 ms goals respectively.
+Each cell shows p50 / p95 in milliseconds. As in the baseline, the four expensive 10,000-record series use five observations each. The first empty event and identical-event replays emit `{}` and leave `sessions.json` untouched in every measured sample. The 100 ms hook latency stretch was missed. The default known-task CLI path is 2.15× faster at 1,000 records and 2.68× faster at 10,000 by p95, with observed p95 above the 250 ms and 500 ms goals respectively.
 
-At 1,000 and 10,000 records, note p95 improves 2.93× and 3.85×. Handoff p95 improves 5.92× and 65.89×. Search p95 improves 1.71× and 1.69×, below the 2× aim. Every measured 0- and 100-record p95 improves on this host.
+At 1,000 and 10,000 records, note p95 improves 2.62× and 4.08×. Handoff p95 improves 5.63× and 72.12×. Search p95 improves 1.62× and 1.73×, below the 2× aim. Every measured 0- and 100-record p95 improves over 0.2.0 on this host.
 
-The separate candidate profile counted two Git subprocesses and zero fixture write opens on both empty and identical-event hooks. In the first profiled 1,000-record sample, known-task recovery and search each open 1,001 Markdown files. The default recovery path still scans the corpus. Note opens 901 Markdown files and holds its main lock for 317.6 ms. Handoff opens two Markdown files and holds its main lock for 20.3 ms. The measured stores contain zero bytes of derived cache files. On the shared-topic probe the candidate's default-budget JSON returns `ho-fixture` and three active records.
+Compared with the [preceding RC run](../../benchmarks/results/rc-candidate-ddab1de.json), the 1,000-record medians for recovery, search, note, and handoff are 2.1–3.4% higher. Note p95 is 11.9% higher. The 10,000-record p95 values are 2.7–8.9% lower. A separate startup check alternated the two archives for 30 calls each after two warmups. It measured 30.4 / 33.1 ms on the preceding RC and 30.3 / 35.8 ms on the updated RC, reducing the gap seen in the separate startup series. The updated RC reaches the same latency targets as the preceding RC under this workload.
+
+The separate candidate profile counted two Git subprocesses and zero fixture write opens on both empty and identical-event hooks. In the first profiled 1,000-record sample, known-task recovery and search each open 1,001 Markdown files. The default recovery path still scans the corpus. Note opens 901 Markdown files and holds its main lock for 345.2 ms. Handoff opens two Markdown files and holds its main lock for 17.0 ms. The measured stores contain zero bytes of derived cache files. On the shared-topic probe the candidate's default-budget JSON returns `ho-fixture` and three active records. The timing corpus uses one default user store per project, leaving cross-profile contention outside this measurement.
 
 ## Work performed by the baseline
 
@@ -59,7 +63,7 @@ Both prototypes caught a same-size edit whose mtime was restored. FTS5 missed `m
 
 ## Frozen retrieval quality
 
-The [labelled fixture](../../benchmarks/fixtures/retrieval-holdout.json) contains 28 synthetic project records and 23 independently authored queries. The seed `20261203` fixes the fixture write order. The labels were frozen before running the differential evaluation. The evaluator serializes the store once through the 0.2.0 package and gives each source snapshot a separate copy. It calls the actual `build_brief` and `MemoryStore.search_records` APIs in separate subprocesses. The comparison covers baseline 0.2.0 and RC `ddab1de95922eb8d6229491b20d64392be22a8e0`. The [quality artifact](../../benchmarks/results/rc-retrieval-holdout.json) records source hashes and every ranked result.
+The [labelled fixture](../../benchmarks/fixtures/retrieval-holdout.json) contains 28 synthetic project records and 23 independently authored queries. The seed `20261203` fixes the fixture write order. The labels were frozen before running the differential evaluation. The evaluator serializes the store once through the 0.2.0 package and gives each source snapshot a separate copy. It calls the actual `build_brief` and `MemoryStore.search_records` APIs in separate subprocesses. The comparison covers baseline 0.2.0 and RC `93c8a5461a97af25e6f8938782e0edc77192d28f`. The [quality artifact](../../benchmarks/results/rc-retrieval-holdout.json) records source hashes and every ranked result. The per-query rankings and eligibility flags match the preceding RC run.
 
 | API | Recall@5 baseline / RC | MRR@5 baseline / RC | Correct abstentions baseline / RC | Queries with ineligible hits baseline / RC |
 | --- | ---: | ---: | ---: | ---: |
@@ -90,7 +94,7 @@ Repeat each command for a candidate archive with `--src` pointing to its `src` d
 Use both archives to reproduce the retrieval evaluation.
 
 ```powershell
-$candidateCommit = 'ddab1de95922eb8d6229491b20d64392be22a8e0'
+$candidateCommit = '93c8a5461a97af25e6f8938782e0edc77192d28f'
 New-Item -ItemType Directory -Path "$scratch/candidate" | Out-Null
 git archive --format=tar --output "$scratch/candidate.tar" $candidateCommit
 tar -xf "$scratch/candidate.tar" -C "$scratch/candidate"
