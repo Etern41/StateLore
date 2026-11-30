@@ -14,7 +14,9 @@ Directory layout inside a project store:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,7 @@ from statelore.model import (
     utc_now_iso,
 )
 from statelore.paths import validate_safe_slug
+from statelore.retrieval import lexical_score, normalized, query_terms
 from statelore.safe_fs import (
     atomic_write_text,
     ensure_within_root,
@@ -46,6 +49,7 @@ from statelore.safe_fs import (
 )
 from statelore.security import scan_for_secrets
 from statelore.transactions import MarkdownChange, StoreJournal
+from statelore.trust import store_identity
 
 
 @dataclass(frozen=True)
@@ -71,7 +75,9 @@ class StoreSnapshot:
 class MemoryStore:
     """Local-first Markdown store rooted at ``store_dir``."""
 
-    def __init__(self, store_dir: Path, project_id: str, *, journal_dir: Path | None = None) -> None:
+    def __init__(
+        self, store_dir: Path, project_id: str, *, journal_dir: Path | None = None, approved_identity: tuple[str, int, int] | None = None
+    ) -> None:
         self.root = store_dir.resolve()
         self.project_id = validate_safe_slug(project_id, field_name="project_id")
         self.records_dir = self.root / "records"
@@ -80,7 +86,13 @@ class MemoryStore:
         self.archive_handoffs_dir = self.root / "archive" / "handoffs"
         self.cache_dir = self.root / "cache"
         self.meta_file = self.root / "store.toml"
-        self._journal = StoreJournal(self.root, journal_dir)
+        self._approval_path = store_dir
+        self._approved_identity = approved_identity
+        self._journal = StoreJournal(self.root, journal_dir, self._verify_approval)
+
+    def _verify_approval(self) -> None:
+        if self._approved_identity is not None and store_identity(self._approval_path) != self._approved_identity:
+            raise SecurityError("The approved directory changed. Confirm it again before using it.")
 
     def exists(self) -> bool:
         """Return True if the store directory has been initialized."""
@@ -103,8 +115,10 @@ class MemoryStore:
 
     def init(self) -> Path:
         """Idempotently initialize the store directory structure."""
+        self._verify_approval()
         self.root.mkdir(parents=True, exist_ok=True)
         with store_lock(self.root):
+            self._verify_approval()
             safe_mkdir(self.root, self.records_dir)
             safe_mkdir(self.root, self.handoffs_dir)
             safe_mkdir(self.root, self.archive_records_dir)
@@ -197,7 +211,10 @@ class MemoryStore:
 
     def load_snapshot(self, *, include_archived: bool = False) -> StoreSnapshot:
         """Load all records and handoffs without failing on individual malformed files."""
-        return self._journal.read_consistent(lambda: self._read_snapshot(include_archived=include_archived))
+        self._verify_approval()
+        result = self._journal.read_consistent(lambda: self._read_snapshot(include_archived=include_archived))
+        self._verify_approval()
+        return result
 
     def _read_snapshot(self, *, include_archived: bool = False) -> StoreSnapshot:
         snap = StoreSnapshot()
@@ -205,22 +222,71 @@ class MemoryStore:
             return snap
         snap.records = self._load_records_from_dir(self.records_dir, snap.errors)
         snap.handoffs = self._load_handoffs_from_dir(self.handoffs_dir, snap.errors)
-        if include_archived:
-            snap.archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
-            snap.archived_handoffs = self._load_handoffs_from_dir(self.archive_handoffs_dir, snap.errors)
+        archived_records = self._load_records_from_dir(self.archive_records_dir, snap.errors)
+        archived_handoffs = self._load_handoffs_from_dir(self.archive_handoffs_dir, snap.errors)
         if snap.records:
-            archives = self._archive_ids(self.archive_records_dir, snap.errors)
+            archives = {record.id for record in archived_records}
             for record in snap.records:
                 if record.id in archives:
                     snap.errors.append(LoadError(f"records/{record.id}.md", "An archive copy takes precedence over this live copy.", "record"))
             snap.records = [record for record in snap.records if record.id not in archives]
         if snap.handoffs:
-            archives = self._archive_ids(self.archive_handoffs_dir, snap.errors)
+            archives = {handoff.id for handoff in archived_handoffs}
             for handoff in snap.handoffs:
                 if handoff.id in archives:
                     snap.errors.append(LoadError(f"handoffs/{handoff.id}.md", "An archive copy takes precedence over this live copy.", "handoff"))
             snap.handoffs = [handoff for handoff in snap.handoffs if handoff.id not in archives]
+        self._reconcile_legacy(snap, archived_records, archived_handoffs)
+        if include_archived:
+            snap.archived_records = archived_records
+            snap.archived_handoffs = archived_handoffs
         return snap
+
+    @staticmethod
+    def _compatible_lineage(newer: KnowledgeRecord | Handoff, older: KnowledgeRecord | Handoff) -> bool:
+        if isinstance(newer, KnowledgeRecord) and isinstance(older, KnowledgeRecord):
+            return older.confidence != Confidence.VERIFIED or newer.confidence == Confidence.VERIFIED
+        if isinstance(newer, Handoff) and isinstance(older, Handoff):
+            return (newer.task, newer.checkout_id, newer.branch) == (older.task, older.checkout_id, older.branch)
+        return False
+
+    @staticmethod
+    def _live(item: KnowledgeRecord | Handoff) -> bool:
+        return item.status in {RecordStatus.ACTIVE, HandoffStatus.OPEN, HandoffStatus.BLOCKED}
+
+    def _lineage(
+        self,
+        successors: Iterable[KnowledgeRecord | Handoff],
+        lookup: Callable[[str], KnowledgeRecord | Handoff | None],
+    ) -> Iterator[tuple[str, KnowledgeRecord | Handoff]]:
+        pending = deque((item, item.id) for item in successors if item.supersedes)
+        visited = {item.id for item, _ in pending}
+        while pending:
+            successor, source = pending.popleft()
+            for target in successor.supersedes:
+                if target in visited:
+                    continue
+                older = lookup(target)
+                if older is None or not self._compatible_lineage(successor, older):
+                    continue
+                visited.add(target)
+                pending.append((older, source))
+                yield source, older
+
+    def _reconcile_legacy(self, snap: StoreSnapshot, records: list[KnowledgeRecord], handoffs: list[Handoff]) -> None:
+        live_records = {record.id: record for record in snap.records}
+        live_handoffs = {handoff.id: handoff for handoff in snap.handoffs}
+        for items, live in ((records, live_records), (handoffs, live_handoffs)):
+            for source, older in self._lineage(items, live.get):
+                if not self._live(older):
+                    continue
+                snap.errors.append(LoadError(older.id, f"Archive item {source} retires a stale live predecessor.", "history"))
+                if isinstance(older, KnowledgeRecord):
+                    live_records[older.id] = replace(older, status=RecordStatus.SUPERSEDED)
+                else:
+                    live_handoffs[older.id] = replace(older, status=HandoffStatus.SUPERSEDED)
+        snap.records = list(live_records.values())
+        snap.handoffs = list(live_handoffs.values())
 
     def _archive_ids(self, directory: Path, errors: list[LoadError]) -> set[str]:
         problems: list[str] = []
@@ -404,7 +470,10 @@ class MemoryStore:
     def get_item(self, item_id: str) -> KnowledgeRecord | Handoff:
         """Fetch any record or handoff (active or archived) by ID."""
         clean_id = validate_safe_slug(item_id, field_name="id")
-        return self._journal.read_consistent(lambda: self._get_item(clean_id))
+        self._verify_approval()
+        result = self._journal.read_consistent(lambda: self._get_item(clean_id))
+        self._verify_approval()
+        return result
 
     def _id_exists(self, item_id: str) -> bool:
         return any(
@@ -435,6 +504,24 @@ class MemoryStore:
             raise NotFoundError(f"Item not found: {clean_id!r}")
         return found
 
+    def _retire_predecessors(self, item: KnowledgeRecord | Handoff) -> list[MarkdownChange]:
+        def lookup(target: str) -> KnowledgeRecord | Handoff | None:
+            try:
+                return self._get_item(target)
+            except NotFoundError:
+                return None
+
+        edits = []
+        for _, older in self._lineage([item], lookup):
+            if not self._live(older) or older.file_path is None:
+                continue
+            if isinstance(older, KnowledgeRecord):
+                older.status = RecordStatus.SUPERSEDED
+            else:
+                older.status = HandoffStatus.SUPERSEDED
+            edits.append(MarkdownChange(older.file_path, older.to_markdown(), older.file_digest))
+        return edits
+
     def archive_item(self, item_id: str, *, reason: str | None = None, retract: bool = False) -> Path:
         """Archive or retract a record or handoff, moving it out of active memory."""
         clean_id = validate_safe_slug(item_id, field_name="id")
@@ -461,6 +548,7 @@ class MemoryStore:
                 MarkdownChange(twin.file_path, None, twin.file_digest)
                 for twin in twins if twin.file_path is not None and twin.file_path != dest
             )
+            changes.extend(self._retire_predecessors(item))
             self._journal.commit_locked(changes)
             return dest
 
@@ -476,6 +564,7 @@ class MemoryStore:
                 raise StoreError(f"Stored item {clean_id} has no file path.")
             removed_path = item.file_path
             changes = [MarkdownChange(twin.file_path, None, twin.file_digest) for twin in twins if twin.file_path is not None]
+            changes.extend(self._retire_predecessors(item))
             self._journal.commit_locked(changes)
             return removed_path
 
@@ -655,10 +744,7 @@ class MemoryStore:
         include_archived: bool = False,
         limit: int = 20,
     ) -> list[tuple[KnowledgeRecord, str]]:
-        """Search records without loading or dumping the entire memory store.
-
-        Returns list of ``(record, effective_status)``.
-        """
+        """Search a fresh canonical snapshot for ``(record, effective_status)`` pairs."""
         snap = self.load_snapshot(include_archived=include_archived)
         graph = analyze_records(snap.records)
 
@@ -674,14 +760,14 @@ class MemoryStore:
             for rec in snap.archived_records:
                 pool.append((rec, rec.status.value))
 
-        tokens = [tok.lower() for tok in (query or "").split() if tok.strip()]
-        scored: list[tuple[int, float, KnowledgeRecord, str]] = []
+        terms = query_terms(query)
+        scored: list[tuple[bool, int, int, float, KnowledgeRecord, str]] = []
         for rec, eff in pool:
             if kind is not None and rec.kind != kind:
                 continue
             if topic is not None and rec.topic != topic:
                 continue
-            if tag is not None and tag.lower() not in {t.lower() for t in rec.tags}:
+            if tag is not None and normalized(tag) not in {normalized(t) for t in rec.tags}:
                 continue
             if scope is not None and rec.scope != scope:
                 continue
@@ -689,24 +775,13 @@ class MemoryStore:
             score = CONFIDENCE_RANK[rec.confidence] * 2
             if eff == "active":
                 score += 5
-            if tokens:
-                haystack_title = f"{rec.title} {rec.topic or ''} {' '.join(rec.tags)}".lower()
-                haystack_body = f"{rec.body} {' '.join(rec.evidence)} {' '.join(rec.paths)}".lower()
-                matched_all = True
-                for tok in tokens:
-                    if tok == rec.id or tok in haystack_title:
-                        score += 6
-                    elif tok in haystack_body:
-                        score += 3
-                    else:
-                        matched_all = False
-                        break
-                if not matched_all:
-                    continue
-            scored.append((score, chronological_rank(rec.updated_at), rec, eff))
+            exact, hits, weight = lexical_score(rec, terms)
+            if hits < len(terms):
+                continue
+            scored.append((exact, weight, score, chronological_rank(rec.updated_at), rec, eff))
 
-        scored.sort(key=lambda item: (item[0], item[1], item[2].id), reverse=True)
-        return [(rec, eff) for _, _, rec, eff in scored[: max(1, limit)]]
+        scored.sort(key=lambda item: (*item[:4], item[4].id), reverse=True)
+        return [(rec, eff) for _, _, _, _, rec, eff in scored[: max(1, limit)]]
 
     def rebuild_index(self) -> Path:
         """Rebuild the derived cache index strictly from source-of-truth Markdown files."""
@@ -765,6 +840,7 @@ class MemoryStore:
 
     def export_bundle(self, output_path: Path, *, fmt: str = "json") -> Path:
         """Export all source-of-truth records and handoffs in an open, portable format."""
+        self._verify_approval()
         requested = output_path.expanduser()
         if requested.is_symlink():
             raise SecurityError(f"Refusing to export through a symlink: {output_path}")
@@ -799,7 +875,9 @@ class MemoryStore:
                     self._journal.recover_locked()
                     for subdir in ("records", "handoffs", "archive/records", "archive/handoffs"):
                         for path in iter_safe_files(self.root, self.root / subdir):
+                            self._verify_approval()
                             text = safe_read_text(self.root, path, canonical_root=True)
+                            self._verify_approval()
                             atomic_write_text(out, out / subdir / path.name, text)
             return out
 

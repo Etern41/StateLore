@@ -72,7 +72,7 @@ def hook_config_path(home: Path, app: str) -> Path:
     """Return the documented user-level hook file for one application."""
     root = home.expanduser().resolve()
     if app == "codex":
-        return root / ".codex" / "hooks.json"
+        return codex_profile_dir(root) / "hooks.json"
     if app == "cursor":
         return root / ".cursor" / "hooks.json"
     if app == "claude":
@@ -80,6 +80,14 @@ def hook_config_path(home: Path, app: str) -> Path:
     if app == "antigravity":
         return root / ".gemini" / "config" / "hooks.json"
     raise UsageError(f"No lifecycle hook is defined for {app}.")
+
+
+def codex_profile_dir(home: Path) -> Path:
+    configured = os.environ.get("CODEX_HOME")
+    profile = Path(configured).expanduser() if configured else home / ".codex"
+    if not profile.is_absolute() or not profile.is_relative_to(home) or profile == home:
+        raise UsageError("CODEX_HOME must name a directory inside the user install root. Use project skill setup for other profiles.")
+    return profile
 
 
 def merge_hook_config(app: str, current: str) -> str:
@@ -249,6 +257,7 @@ def attach_operational_notice(result: Any, workspace: Path) -> None:
 
 
 def _store_has_memory(project_root: Path, git_state: GitState) -> bool:
+    from statelore.transactions import StoreJournal
     from statelore.trust import select_store_dir
 
     project_id = canonical_project_id(project_root, git_state.git_common_dir)
@@ -269,7 +278,8 @@ def _store_has_memory(project_root: Path, git_state: GitState) -> bool:
                     return True
         except FileNotFoundError:
             continue
-    return False
+    journal_dir = get_config_dir() / "store-transactions" if choice.origin == "approved" else None
+    return StoreJournal(choice.path, journal_dir, lambda: None).has_pending_write()
 
 
 def _recovery_payload(app: str, payload: dict[str, Any], session_id: str | None) -> str:
@@ -456,7 +466,10 @@ def disable_lifecycle(home: Path) -> list[str]:
     changed: list[str] = []
     root = home.expanduser().resolve()
     for app in _APPS:
-        path = hook_config_path(root, app)
+        try:
+            path = hook_config_path(root, app)
+        except UsageError:
+            continue
         if not path.exists() or path.is_symlink():
             continue
         try:

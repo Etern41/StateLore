@@ -2,7 +2,7 @@
 
 Run commands from the project directory, or pass `--workspace`. Add `--format json` when another program will read the result.
 
-After a user-level setup, supported agents can recover a brief and ask for one checkpoint without these commands. The commands remain the fallback, and they are what a checkpoint actually writes. Closing a session does not save reasoning that was never written.
+A supported lifecycle hook can remind the agent to recover a brief. The skill calls the CLI to save important findings and unfinished work during the same turn. Closing a session preserves only checkpoints already written.
 
 ## Records
 
@@ -75,7 +75,9 @@ statelore export --output ./memory-export --export-format markdown-dir
 
 The default brief budget is 6000 characters and 12 records for both text and JSON. The untrusted-data wrapper around text is extra. Output is truncated to the budget and the result says so. Referenced relative paths that are missing become warnings. Absolute paths and `..` segments are not treated as workspace files.
 
-Search ranks by confidence, active status, and token hits. It does not dump the store.
+Search requires all normalized query terms and ranks matches using identifier, lexical and confidence signals. `brief --query` accepts partial matches too. Search lists up to 100 matches and returns up to 12,000 output characters. It reports results omitted by the output budget. `get` explicitly reads a single historical item from a bounded Markdown file.
+
+The brief budget counts rendered Unicode characters, including JSON formatting and the final newline. Its minimum is 500 and its default is 6000. An incomplete brief can include counters, conflict flags and handoff status without their full details. Narrow the task or query when you need more evidence.
 
 `export` writes JSON or a directory of Markdown. JSON replaces a regular file at the path you give. A Markdown directory export refuses a destination that already exists and is not empty. A symlink at the destination is refused.
 
@@ -90,7 +92,7 @@ statelore run --timeout 30 --max-lines 40 -- pytest -q
 
 `outline` prints a compact structural sketch for Python, Rust, Go, JavaScript/TypeScript, and Markdown headings. With a project root, a relative path must stay inside that root. Symlinks are rejected. Files over 2 MiB, or files that look binary, are rejected.
 
-`run` executes the argument vector you passed, with no shell, and writes a log under the cache directory. The digest keeps the head, the tail, and lines that look like errors. Captured output is truncated after 2000000 characters. A timeout exits 124. This reduces a long log in the conversation. It does not prove the command was correct, and it is not a substitute for reading a failing test when the failure matters.
+`run` executes the supplied argument vector without a shell. It caps capture at 2,000,000 bytes and writes a uniquely named cache log without command arguments. Output is withheld when a known credential pattern matches. A timeout exits 124 and preserves available output. POSIX timeout handling terminates the process group. Windows timeout handling terminates the parent process and can leave detached descendants running.
 
 ## Project file
 

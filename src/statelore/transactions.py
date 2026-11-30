@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import TypeVar
 
-from statelore.errors import ConflictError, NotFoundError, SecurityError, StoreError
+from statelore.errors import ConflictError, SecurityError, StateLoreError, StoreError
 from statelore.paths import normalize_portable_path, validate_safe_slug
 from statelore.safe_fs import DEFAULT_MAX_READ_BYTES, atomic_write_text, safe_read_text, safe_unlink, store_lock
 
@@ -40,11 +40,12 @@ def _digest(text: str | None) -> str | None:
 class StoreJournal:
     """Publish intent before mutations and a clean generation after them."""
 
-    def __init__(self, root: Path, journal_dir: Path | None) -> None:
+    def __init__(self, root: Path, journal_dir: Path | None, verify_authority: Callable[[], None]) -> None:
         self.root = root
         self.directory = root if journal_dir is None else journal_dir
         filename = ".transaction.json" if journal_dir is None else f"{_digest(normalize_portable_path(root))}.json"
         self.path = self.directory / filename
+        self.verify_authority = verify_authority
 
     def _item_path(self, relative: str) -> Path:
         item = PurePosixPath(relative)
@@ -101,6 +102,7 @@ class StoreJournal:
         atomic_write_text(self.directory, self.path, content)
 
     def _apply(self, generation: str, edits: list[_Edit], identity: tuple[int, int] | None) -> None:
+        self.verify_authority()
         if identity != self._identity():
             raise ConflictError("The store directory changed after the transaction began. Preserve the journal and check the store.")
         pending = []
@@ -117,6 +119,7 @@ class StoreJournal:
         if index.exists() and not index.is_symlink():
             safe_unlink(self.root, index)
         for path, after in pending:
+            self.verify_authority()
             if after is None:
                 try:
                     safe_unlink(self.root, path)
@@ -127,11 +130,16 @@ class StoreJournal:
         self._publish({"generation": generation})
 
     def recover_locked(self) -> None:
+        self.verify_authority()
         generation, edits, identity = self._state()
         if edits:
             self._apply(generation, edits, identity)
 
+    def has_pending_write(self) -> bool:
+        return bool(self._state()[1])
+
     def commit_locked(self, changes: list[MarkdownChange]) -> None:
+        self.verify_authority()
         entries = []
         for change in changes:
             relative = change.path.relative_to(self.root).as_posix()
@@ -149,12 +157,13 @@ class StoreJournal:
         for _ in range(3):
             generation, edits, _identity = self._state()
             if edits:
+                self.verify_authority()
                 with store_lock(self.root):
                     self.recover_locked()
                 continue
             try:
                 result = read()
-            except (NotFoundError, StoreError):
+            except StateLoreError:
                 current, pending, _identity = self._state()
                 if current == generation and not pending:
                     raise

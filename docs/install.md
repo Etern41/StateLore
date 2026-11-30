@@ -2,7 +2,7 @@
 
 Install places a skill and a short instruction block so an agent can find StateLore. It does not move memory, and it does not change MCP servers, model settings, permissions, or editor settings outside the files in the plan.
 
-The usual install is once per user:
+The usual install is once per user.
 
 ```bash
 statelore setup
@@ -11,18 +11,18 @@ statelore setup --yes PLAN
 
 The first command saves a plan for this StateLore version and prints its id. Each preview is a separate file, so a second preview does not replace the first. On a terminal, StateLore can ask you to apply the plan it just printed. `--yes PLAN` applies that id. `--yes` without an id applies a plan only when one preview is waiting. If a listed file changed after the preview, or the package was upgraded, nothing from that plan is written. The plan files live in the StateLore config directory and should be readable only by you.
 
-Project scope remains available when one checkout should carry its own skill:
+Use project scope when one checkout should carry its own skill.
 
 ```bash
 statelore install --scope project --targets generic,cursor
-statelore install --scope project --targets generic,cursor --yes
+statelore install --scope project --targets generic,cursor --yes PLAN
 ```
 
-`--targets auto` selects `generic` plus any of Codex, Cursor, Claude, or Antigravity whose well-known directory is present. Detection looks only at those directories (`~/.codex`, `~/.cursor`, `~/.claude`, `~/.gemini`, `~/.antigravity`, and the same names inside the project, plus `CLAUDE.md`). It does not walk the home directory. If none of them exist, the plan is generic only.
+`--targets auto` starts with `generic` and suggests other targets from well-known configuration paths. Codex, Cursor, and Claude use their corresponding home or project directories. Claude also checks project `CLAUDE.md`. Antigravity checks `~/.gemini`, `~/.antigravity`, and project `.antigravity`. Each path is a detection hint. Review the preview for the hosts you use and pass an explicit `--targets` list to select them yourself. See [host evidence](compatibility.md#host-evidence) for binary and live-session checks.
 
 ## What gets written
 
-Project scope, for every target except a Claude-only install:
+Project scope installs the following files as applicable.
 
 - `.agents/skills/statelore/` — one skill copy. Codex, Cursor, Antigravity, and generic agents read this layout. The skill is not also copied into `.cursor/skills`, so Cursor does not load it twice.
 - `AGENTS.md` — a managed block between `<!-- statelore:begin ... -->` and `<!-- statelore:end -->`. Text outside the block is kept.
@@ -31,14 +31,14 @@ Project scope, for every target except a Claude-only install:
 
 User scope writes the skill under `~/.agents/skills/statelore` (or `~/.claude/skills/statelore` when Claude is the only target). Codex and Claude user instructions are updated only when those targets are selected.
 
-User scope also merges lifecycle hooks into the documented files:
+User scope also merges lifecycle hooks into the documented files.
 
 - Codex: `~/.codex/hooks.json`
 - Cursor: `~/.cursor/hooks.json`
 - Claude Code: `~/.claude/settings.json`
-Antigravity receives the skill only. Its hook contract was not confirmed, so no hook file is written.
+Antigravity receives the portable skill. Google documents hooks for the App and CLI. StateLore leaves those hooks outside this release's installation scope. [Antigravity lifecycle hooks](https://antigravity.google/docs/hooks)
 
-Other hooks and settings in those files stay. Invalid JSON is left unchanged. Project scope does not write these files. The application may ask you to trust the hook command once. StateLore does not accept that prompt. A hook file is not proof the application loaded it. The hook command is `python -I -m statelore`, so a project directory named `statelore` is not imported in front of the installed package.
+Lifecycle commands are installed at user scope. Review the exact definition in the host's native trust UI. In Codex use `/hooks`, or use Settings > Hooks in the desktop app. Codex records trust for the current definition and asks for review after it changes. The definition invokes the Python executable that runs the installer with `-I -m statelore`, which isolates package imports from the project directory. Keep that interpreter and its installed package available to the host. [Codex hook review](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
 
 `statelore lifecycle disable` removes those hook commands and leaves notes and the skill in place. `STATELORE_DISABLE_HOOKS=1` makes the hook return immediately without reading or writing memory. Uninstall also removes the hooks.
 
@@ -62,3 +62,25 @@ statelore doctor
 ```
 
 Doctor reports the detected environment, whether the bundled skill frontmatter is valid, and whether installed files still match the manifest. It does not modify files.
+
+## Isolate a live pilot
+
+Use a new terminal and a private disposable directory with separate `repo`, `statelore-home`, and `codex-home` subdirectories. Place synthetic task files in `repo` and initialize Git there for the first smoke trajectory. Install the wheel from the exact candidate revision into a dedicated environment and verify `python -I -m statelore --version` with that interpreter. Set `STATELORE_HOME` and `CODEX_HOME` only for the pilot terminal. Keep the StateLore store outside the checkout.
+
+Check which system and user instructions, skills, and hooks the host loads before counting a run. A separate `CODEX_HOME` isolates Codex state. Use a clean OS profile if shared home customization would otherwise affect the comparison. Keep managed host policy in force. [Codex config locations](https://learn.chatgpt.com/docs/config-file/config-basic), [Codex hook sources](https://learn.chatgpt.com/docs/hooks#where-codex-looks-for-hooks)
+
+Run a project-scope preview for `generic,codex,cursor` in the disposable checkout and apply the reviewed plan. This installs the skill for both hosts. To exercise the Codex adapter as well, place its reviewed `hooks.json` in the disposable `CODEX_HOME`. StateLore's user-scope installer uses the OS home directory, so changing only `CODEX_HOME` does not redirect its writes. To generate a fixture using the same hook definitions as the installer, run this with the pilot interpreter while the disposable `CODEX_HOME` is empty.
+
+```text
+python -I -c "import os; from pathlib import Path; from statelore.lifecycle import merge_hook_config; (Path(os.environ['CODEX_HOME']) / 'hooks.json').open('x', encoding='utf-8').write(merge_hook_config('codex', '{}'))"
+```
+
+Review the hook file and verify the sandbox before signing in. On Windows use `codex sandbox -P :workspace -C <repo> <command>` with a harmless workspace operation. In the live session grant the writable StateLore directory explicitly. Limit writes to the disposable checkout and this store. Keep the directory containing the Codex login outside the additional writable roots.
+
+```text
+codex --no-daemon -C <repo> -s workspace-write -a on-request --add-dir <statelore-home>
+```
+
+Use the normal sign-in flow for the isolated profile and the existing authorized subscription. Trust the disposable workspace and the reviewed hook definitions in the native client. Keep interactive confirmation for permission requests. Continue with the [bounded pilot](compatibility.md#bounded-live-pilot) after preflight succeeds. Keep revision, platform, permission mode, timings, and redacted receipts. At the end, remove the disposable profiles and store under the pilot directory after preserving those receipts.
+
+For the Cursor recovery leg, start a separate local instance with `cursor --new-window --user-data-dir <cursor-home> <repo>` from the pilot terminal. This selects separate editor data. Cursor still has its native user hook search path. Confirm the project skill is available and that a shell command from the local agent can reach the dedicated interpreter and approved store. [Cursor hook sources](https://cursor.com/docs/hooks#configuration), [Cursor skill directories](https://cursor.com/docs/skills#skill-directories)

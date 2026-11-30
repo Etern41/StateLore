@@ -438,6 +438,31 @@ def test_alerts_do_not_displace_essential_handoff(tmp_path: Path) -> None:
     assert "load_errors=25" in rendered
 
 
+def test_known_task_prioritizes_related_knowledge_with_a_small_record_limit(tmp_path: Path) -> None:
+    store = _store(tmp_path / "store")
+    related = store.add_record(kind=RecordKind.NEGATIVE_RESULT, title="Reject unversioned metadata", topic="old-trials")
+    store.add_record(kind=RecordKind.DECISION, title="Unrelated decision", topic="other-project")
+    store.add_handoff(
+        task="verify-cache", summary="Run the comparison", next_step="Check divergence",
+        checkout_id=compute_checkout_id(tmp_path), related_records=[related.id],
+    )
+    result = build_brief(store, tmp_path, task="verify-cache", max_records=1, git_state=GitState(available=True, is_repo=False))
+    assert [record.id for record in result.active_records] == [related.id]
+    store.archive_item(related.id, retract=True)
+    result = build_brief(store, tmp_path, task="verify-cache", max_records=1, git_state=GitState(available=True, is_repo=False))
+    assert related.id not in {record.id for record in result.active_records}
+    assert "related_unavailable=1" in format_brief_text(result)
+
+
+def test_conflict_flag_stays_attached_when_the_other_claim_is_omitted(tmp_path: Path) -> None:
+    store = _store(tmp_path / "store")
+    first = store.add_record(kind=RecordKind.DECISION, title="Use one page", topic="layout")
+    store.add_record(kind=RecordKind.DECISION, title="Use two pages", topic="layout", conflicts_with=[first.id])
+    result = build_brief(store, tmp_path, max_records=1, max_chars=900, git_state=GitState(available=True, is_repo=False))
+    text = format_brief_text(result)
+    assert "[conflict]" in text
+
+
 def test_note_body_refuses_a_symlink_inside_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

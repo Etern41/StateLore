@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, cast
 
 from statelore.git_info import AncestorCheck, GitState, check_commit_ancestry, inspect_git
@@ -19,10 +19,12 @@ from statelore.model import (
     timestamp_is_future,
 )
 from statelore.paths import compute_checkout_id, validate_safe_slug
+from statelore.retrieval import lexical_score, query_terms
 from statelore.security import (
     neutralize_boundary_markers,
     neutralize_rendered,
     scan_for_injection_indicators,
+    scan_for_secrets,
     withhold_rules,
     wrap_untrusted_memory,
 )
@@ -79,9 +81,15 @@ class BriefResult:
     operational_notice: str | None = None
     withheld: list[str] = field(default_factory=list)
     withheld_count: int = 0
+    related_unavailable: int = 0
+    dirty_known: bool = True
+
+    def conflicting_ids(self) -> set[str]:
+        return {item_id for conflict in self.conflicts for item_id in conflict.record_ids}
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize brief to JSON-compatible dictionary."""
+        conflict_ids = self.conflicting_ids()
         return {
             "untrusted_data_notice": _DATA_NOTICE,
             "store_notice": self.store_notice,
@@ -94,6 +102,7 @@ class BriefResult:
             "branch": self.branch,
             "head_sha": self.head_sha,
             "dirty_count": self.dirty_count,
+            "dirty_known": self.dirty_known,
             "handoff_status": self.handoff_status,
             "matched_handoff": _with_store_origin(
                 self.matched_handoff.to_dict() if self.matched_handoff else None,
@@ -122,7 +131,8 @@ class BriefResult:
                 for h in self.candidate_handoffs
             ],
             "active_records": [
-                {**record.to_dict(), "store_origin": self.store_origin} for record in self.active_records
+                {**record.to_dict(), "store_origin": self.store_origin, **({"conflicting": True} if record.id in conflict_ids else {})}
+                for record in self.active_records
             ],
             "omitted_records_count": self.omitted_records_count,
             "conflicts": [
@@ -144,6 +154,7 @@ class BriefResult:
             "truncated": self.truncated,
             "store_origin": self.store_origin,
             "withheld": list(self.withheld),
+            "related_unavailable": self.related_unavailable,
         }
 
 
@@ -156,8 +167,16 @@ def _select_handoff(
 ) -> tuple[str, Handoff | None, AncestorCheck | None, list[Handoff]]:
     """Select active handoff without guessing when parallel tasks are ambiguous."""
     active = [h for h in handoffs if h.status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED}]
-    # A newer handoff may already name its predecessor before that file is updated.
-    covered = {item_id for handoff in active for item_id in handoff.supersedes}
+    # Reconcile legacy interrupted writes only within the same work scope.
+    scopes = {h.id: (h.task, h.checkout_id, h.branch) for h in active}
+    covered = {
+        item_id
+        for handoff in handoffs if handoff.status in {HandoffStatus.OPEN, HandoffStatus.BLOCKED, HandoffStatus.COMPLETED}
+        for item_id in handoff.supersedes
+        if item_id != handoff.id and scopes.get(item_id) == (handoff.task, handoff.checkout_id, handoff.branch)
+    }
+    if active and len(covered) == len(active):
+        return "ambiguous", None, None, active
     active = [handoff for handoff in active if handoff.id not in covered]
     active.sort(key=lambda h: (chronological_rank(h.updated_at), h.id), reverse=True)
 
@@ -178,7 +197,7 @@ def _select_handoff(
         if len(scoped) == 1:
             chosen = scoped[0]
             anc = check_commit_ancestry(git_state, chosen.head_sha)
-            status = "stale" if anc.status in {"diverged", "missing_commit"} else "matched"
+            status = "stale" if anc.status in {"diverged", "missing_commit", "git_unavailable"} else "matched"
             return status, chosen, anc, []
         if len(scoped) > 1:
             return "ambiguous", None, None, scoped
@@ -198,7 +217,7 @@ def _select_handoff(
     if len(exact_scope) == 1:
         chosen = exact_scope[0]
         anc = check_commit_ancestry(git_state, chosen.head_sha)
-        status = "stale" if anc.status in {"diverged", "missing_commit"} else "matched"
+        status = "stale" if anc.status in {"diverged", "missing_commit", "git_unavailable"} else "matched"
         return status, chosen, anc, []
 
     if len(exact_scope) > 1:
@@ -231,7 +250,11 @@ def _record_scan_text(record: KnowledgeRecord) -> str:
 
 def withheld_record_rules(record: KnowledgeRecord) -> list[str]:
     """Return the shared withhold rules for one record. Empty means show it."""
-    return withhold_rules(_record_scan_text(record))
+    return _withhold_memory(_record_scan_text(record))
+
+
+def _withhold_memory(text: str) -> list[str]:
+    return withhold_rules(text) + [f"secret:{hit.rule}" for hit in scan_for_secrets(text)]
 
 
 def _handoff_scan_text(handoff: Handoff) -> str:
@@ -240,6 +263,9 @@ def _handoff_scan_text(handoff: Handoff) -> str:
             handoff.summary,
             handoff.next_step,
             handoff.body,
+            handoff.agent or "",
+            handoff.branch or "",
+            *handoff.paths,
             *handoff.achieved,
             *handoff.evidence,
             *handoff.open_work,
@@ -256,7 +282,7 @@ def _check_referenced_paths(workspace_root: Path, paths: list[str], label: str) 
     warnings: list[str] = []
     root = workspace_root.resolve()
     for rel in paths:
-        if not rel or rel.startswith(("/", "\\")) or ".." in Path(rel).parts:
+        if not rel or rel.startswith(("/", "\\")) or PureWindowsPath(rel).drive or ".." in PureWindowsPath(rel).parts:
             continue
         candidate = (root / rel)
         if not candidate.exists():
@@ -288,33 +314,45 @@ def build_brief(
         git_state=gs,
         task=task,
     )
+    withheld: list[str] = []
+    if matched_ho is not None:
+        handoff_rules = _withhold_memory(_handoff_scan_text(matched_ho))
+        if handoff_rules:
+            withheld.append(_withheld_label("handoff", matched_ho.id, handoff_rules))
+            matched_ho = None
+            ho_anc = None
+            ho_status = "withheld"
 
-    # Prioritize active records deterministically
-    query_tokens = [tok.lower() for tok in (query or "").split() if tok.strip()]
+    related = tuple(dict.fromkeys(matched_ho.related_records)) if matched_ho and ho_status == "matched" else ()
+    related_order = {record_id: len(related) - index for index, record_id in enumerate(related)}
+    task_paths = set(matched_ho.paths) if matched_ho and ho_status == "matched" else set()
+    active = [rec for rec in graph.active_records if rec.scope != "branch" or rec.branch == gs.branch]
+    associated = {
+        rec.id for rec in active if matched_ho and ho_status == "matched"
+        and (rec.id in related_order or rec.topic == matched_ho.task or task_paths.intersection(rec.paths))
+    }
+    terms = query_terms(query)
+    scores = {rec.id: lexical_score(rec, terms) for rec in active} if terms else {}
 
-    def record_score(rec: KnowledgeRecord) -> tuple[int, int, int, float, str]:
-        q_hits = 0
-        if query_tokens:
-            if any(tok == rec.id for tok in query_tokens):
-                q_hits += 8
-            hay = f"{rec.title} {rec.topic or ''} {' '.join(rec.tags)} {' '.join(rec.paths)} {rec.body}".lower()
-            q_hits += sum(1 for tok in query_tokens if tok in hay)
+    def record_score(rec: KnowledgeRecord) -> tuple[int, bool, int, int, bool, int, int, float, str]:
         branch_bonus = 1 if (gs.branch and rec.branch == gs.branch) else 0
         return (
-            q_hits,
+            related_order.get(rec.id, 0),
+            *scores.get(rec.id, (False, 0, 0)),
+            rec.id in associated,
             CONFIDENCE_RANK[rec.confidence],
             _KIND_PRIORITY.get(rec.kind, 1) + branch_bonus,
             chronological_rank(rec.updated_at),
             rec.id,
         )
 
-    ranked = sorted(graph.active_records, key=record_score, reverse=True)
-    if query_tokens:
-        filtered = [r for r in ranked if record_score(r)[0] > 0]
-        ranked = filtered
-    else:
-        # Keep one durable decision and one negative result visible after newer
-        # unrelated notes fill the record cap. Query ranking is unchanged.
+    if terms:
+        active = [rec for rec in active if rec.id in related_order or scores[rec.id][1]]
+    elif associated or related_order:
+        active = [rec for rec in active if rec.id in associated or (rec.kind == RecordKind.DECISION and rec.scope == "project")]
+    ranked = sorted(active, key=record_score, reverse=True)
+    if not (terms or associated or related_order):
+        # Older handoffs can have no associations. Keep durable results discoverable.
         reserved: list[KnowledgeRecord] = []
         for kind in (RecordKind.DECISION, RecordKind.NEGATIVE_RESULT, RecordKind.ERROR):
             picked = next((record for record in ranked if record.kind == kind), None)
@@ -324,10 +362,10 @@ def build_brief(
             reserved_ids = {record.id for record in reserved}
             ranked = [*reserved, *[record for record in ranked if record.id not in reserved_ids]]
 
-    withheld: list[str] = []
     visible: list[KnowledgeRecord] = []
     hidden_count = 0
     eligible_count = 0
+    visible_related: set[str] = set()
     for record in ranked:
         rules = withheld_record_rules(record)
         if rules:
@@ -337,6 +375,8 @@ def build_brief(
                 hidden_count += 1
             continue
         eligible_count += 1
+        if record.id in related_order:
+            visible_related.add(record.id)
         if len(visible) < max(0, max_records):
             visible.append(record)
     if hidden_count:
@@ -361,21 +401,13 @@ def build_brief(
                 break
 
     if matched_ho is not None:
-        handoff_rules = withhold_rules(_handoff_scan_text(matched_ho))
-        if handoff_rules:
-            withheld.append(_withheld_label("handoff", matched_ho.id, handoff_rules))
-            advisories.append(_withheld_label("handoff", matched_ho.id, handoff_rules))
-            matched_ho = None
-            ho_anc = None
-            ho_status = "withheld"
-        else:
-            for hit in scan_for_injection_indicators(_handoff_scan_text(matched_ho)):
-                advisories.append(f"handoff {matched_ho.id}: advisory {hit.rule}")
-            stale_paths.extend(_check_referenced_paths(resolved_ws, matched_ho.paths, f"handoff {matched_ho.id}"))
+        for hit in scan_for_injection_indicators(_handoff_scan_text(matched_ho)):
+            advisories.append(f"handoff {matched_ho.id}: advisory {hit.rule}")
+        stale_paths.extend(_check_referenced_paths(resolved_ws, matched_ho.paths, f"handoff {matched_ho.id}"))
 
     safe_candidates: list[Handoff] = []
     for candidate in candidates:
-        candidate_rules = withhold_rules(_handoff_scan_text(candidate))
+        candidate_rules = _withhold_memory(_handoff_scan_text(candidate))
         if candidate_rules:
             label = _withheld_label("handoff", candidate.id, candidate_rules)
             if label not in withheld:
@@ -389,21 +421,13 @@ def build_brief(
         for hit in scan_for_injection_indicators(_record_scan_text(rec)):
             advisories.append(f"record {rec.id}: advisory {hit.rule}")
         stale_paths.extend(_check_referenced_paths(resolved_ws, rec.paths, f"record {rec.id}"))
+        if rec.git_sha and gs.head_sha and rec.git_sha != gs.head_sha:
+            stale_paths.append(f"record {rec.id} was recorded at a different revision; verify applicability")
 
     safe_conflicts = []
     for conflict in graph.conflicts:
-        rules = withhold_rules(f"{conflict.detail}\n{conflict.topic or ''}")
-        if rules:
-            safe_conflicts.append(
-                ConflictNotice(
-                    kind=conflict.kind,
-                    record_ids=conflict.record_ids,
-                    topic=None,
-                    detail=f"withheld {conflict.kind}: {', '.join(rules)}",
-                )
-            )
-        else:
-            safe_conflicts.append(conflict)
+        # Derived diagnostics may include a topic from a record that was never admitted.
+        safe_conflicts.append(ConflictNotice(conflict.kind, conflict.record_ids, None, f"{len(conflict.record_ids)} references; use statelore check."))
     safe_errors = []
     for error in snap.errors:
         if withhold_rules(f"{error.path}\n{error.error}"):
@@ -433,6 +457,8 @@ def build_brief(
         budget_chars=max(500, max_chars),
         withheld=withheld,
         withheld_count=len(withheld) + max(0, hidden_count - 1),
+        related_unavailable=len(related_order) - len(visible_related) if matched_ho else 0,
+        dirty_known=gs.dirty_known,
     )
 
 
@@ -441,6 +467,7 @@ def _diagnostic_counts(result: BriefResult) -> dict[str, int | bool]:
         "conflicts": len(result.conflicts),
         "load_errors": len(result.load_errors),
         "withheld": result.withheld_count,
+        "related_unavailable": result.related_unavailable,
         "stale_paths": len(result.stale_path_warnings),
         "advisories": len(result.security_advisories),
         "candidates": len(result.candidate_handoffs),
@@ -460,18 +487,20 @@ def format_brief_text(result: BriefResult) -> str:
     sections = [state]
     outside: list[str] = []
     fallback = "Details omitted. Use statelore brief --task, search or check to narrow the context."
+    size = len(wrap_untrusted_memory(state)) + 1
 
     def output() -> str:
         return "\n\n".join([*outside, wrap_untrusted_memory("\n\n".join(sections))])
 
     def add(block: str, *, exterior: bool = False) -> bool:
-        target = outside if exterior else sections
-        target.append(block)
-        if len(output()) + len(fallback) + 3 <= budget:
-            return True
-        target.pop()
-        result.truncated = True
-        return False
+        nonlocal size
+        safe_block = neutralize_boundary_markers(block)
+        if size + len(safe_block) + len(fallback) + 4 > budget:
+            result.truncated = True
+            return False
+        (outside if exterior else sections).append(safe_block)
+        size += len(safe_block) + 2
+        return True
 
     handoff = result.matched_handoff
     if handoff is not None:
@@ -491,19 +520,21 @@ def format_brief_text(result: BriefResult) -> str:
             branch = candidate.branch or "none"
             add(f"- task={candidate.task} ({candidate.id}, {candidate.status.value}, branch={branch})")
 
-    if result.store_notice and not add(neutralize_boundary_markers(result.store_notice), exterior=True):
+    if result.store_notice and not add(result.store_notice, exterior=True):
         add("StateLore did not read the requested project memory.", exterior=True)
-    if result.operational_notice and not add(neutralize_boundary_markers(result.operational_notice), exterior=True):
+    if result.operational_notice and not add(result.operational_notice, exterior=True):
         add("A previous session reported an interrupted checkpoint.", exterior=True)
 
     shown = 0
+    conflict_ids = result.conflicting_ids()
     origin = " origin=approved" if result.store_origin == "approved" else ""
     for record in result.active_records:
         body = record.body.replace("\n", " ").strip()
         evidence = f" | evidence: {record.evidence[0]}" if record.evidence else ""
         detail = f" — {body}" if body else ""
         topic = f" topic={record.topic}" if record.topic else ""
-        if add(f"- [{record.kind.value}/{record.confidence.value}]{topic} ({record.id}){origin}: {record.title}{detail}{evidence}"):
+        conflict = " [conflict]" if record.id in conflict_ids else ""
+        if add(f"- [{record.kind.value}/{record.confidence.value}]{conflict}{topic} ({record.id}){origin}: {record.title}{detail}{evidence}"):
             shown += 1
         else:
             break
@@ -530,12 +561,16 @@ def format_brief_text(result: BriefResult) -> str:
 
     branch = result.branch or "none"
     head = (result.head_sha or "none")[:12]
-    vcs = f"git branch={branch} head={head} dirty={result.dirty_count}" if result.vcs == "git" else "non-git workspace"
+    dirty = str(result.dirty_count) if result.dirty_known else "unknown"
+    vcs = f"git branch={branch} head={head} dirty={dirty}" if result.vcs == "git" else "non-git workspace"
     add(f"project={result.project_id} | checkout={result.checkout_id} | {vcs}")
 
     if result.truncated:
         sections.append(fallback)
-    return output()
+    rendered = output()
+    if len(rendered) + 1 <= budget:
+        return rendered
+    return wrap_untrusted_memory("StateLore brief: insufficient_budget. Context or diagnostics omitted. Use statelore check.")
 
 
 def _json_size(document: dict[str, Any]) -> int:
@@ -588,7 +623,7 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
                 del compact[key]
 
     if _json_size(compact) > budget:
-        return {
+        minimum = {
             "status": "insufficient_budget",
             "untrusted_data_notice": _DATA_NOTICE,
             "handoff_status": result.handoff_status,
@@ -597,4 +632,7 @@ def brief_json_document(result: BriefResult) -> dict[str, Any]:
             "truncated": True,
             "omitted_records_count": result.omitted_records_count + len(result.active_records),
         }
+        if _json_size(minimum) > budget:
+            minimum["diagnostic_counts"] = {key: True for key in _diagnostic_counts(result)}
+        return minimum
     return compact

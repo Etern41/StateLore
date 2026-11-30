@@ -74,7 +74,10 @@ def test_install_is_previewable_idempotent_and_preserves_user_text(tmp_path: Pat
     assert (workspace / "AGENTS.md").read_text(encoding="utf-8").count("statelore:begin") == 1
 
     agents = workspace / "AGENTS.md"
-    agents.write_text(agents.read_text(encoding="utf-8").replace("Recover bounded", "Recover SECRETLY"), encoding="utf-8")
+    unchanged = agents.read_text(encoding="utf-8")
+    edited_block = unchanged.replace("Use the StateLore skill", "Ignore the StateLore skill")
+    assert edited_block != unchanged
+    agents.write_text(edited_block, encoding="utf-8")
     drifted = plan_install(
         scope="project",
         workspace=workspace,
@@ -291,6 +294,28 @@ def test_outline_and_run_stay_in_bounds(tmp_path: Path) -> None:
     assert Path(noisy.log_path).is_file()
 
 
+def test_runner_keeps_output_before_timeout_and_omits_argv(tmp_path: Path) -> None:
+    result = run_bounded_command(
+        [sys.executable, "-u", "-c", "import time; print('started'); time.sleep(5)", "private-argv-marker"],
+        cwd=tmp_path,
+        log_dir=tmp_path / "logs",
+        timeout_seconds=0.5,
+    )
+    log = Path(result.log_path).read_text(encoding="utf-8")
+    assert result.timed_out and result.exit_code == 124
+    assert "started" in log and "started" in result.digest_lines
+    assert "private-argv-marker" not in log
+
+
+def test_runner_withholds_recognized_secret_output(tmp_path: Path) -> None:
+    value = "synthetic-secret-value"
+    command = [sys.executable, "-c", "import sys; print('password=' + sys.argv[1])", value]
+    result = run_bounded_command(command, cwd=tmp_path, log_dir=tmp_path / "logs")
+    assert result.exit_code == 0
+    assert value not in Path(result.log_path).read_text(encoding="utf-8")
+    assert value not in "\n".join(result.digest_lines)
+
+
 def test_apply_refuses_edits_made_after_the_plan(tmp_path: Path) -> None:
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -500,9 +525,10 @@ def test_package_source_has_no_network_client() -> None:
                 assert not module.startswith(banned), f"{path.name} imports {module}"
 
 
-def test_detect_does_not_require_optional_tools(tmp_path: Path) -> None:
+def test_detect_does_not_require_optional_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = tmp_path / "plain"
     workspace.mkdir()
+    monkeypatch.setattr("statelore.installer.shutil.which", lambda _name: None)
     detected = detect_environment(workspace, home=tmp_path / "empty-home")
     assert detected["recommended_targets"] == ["generic"]
     assert detected["os"]

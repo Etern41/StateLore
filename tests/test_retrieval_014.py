@@ -128,3 +128,15 @@ def test_approved_brief_marks_items(
     capsys.readouterr()
     assert main(["--workspace", str(project), "get", record_id]) == 0
     assert capsys.readouterr().out.startswith("origin=approved")
+
+
+def test_unicode_lookup_is_consistent_across_search_and_brief(tmp_path: Path) -> None:
+    from statelore.brief import build_brief
+    from statelore.git_info import GitState
+
+    store = MemoryStore(tmp_path / "store", "demo-project")
+    record = store.add_record(kind=RecordKind.NEGATIVE_RESULT, title="Straße with Cafe\u0301 cache")
+    query = "STRASSE CAFÉ"
+    assert [item.id for item, _ in store.search_records(query=query)] == [record.id]
+    brief = build_brief(store, tmp_path, query=query, git_state=GitState(available=True, is_repo=False))
+    assert [item.id for item in brief.active_records] == [record.id]

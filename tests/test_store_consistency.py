@@ -80,3 +80,17 @@ def test_same_size_restored_mtime_edit_is_visible(tmp_path: Path) -> None:
     os.utime(item.file_path, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert [record.id for record, _ in store.search_records(query="newgrain")] == [item.id]
     assert not store.search_records(query="oldgrain")
+
+
+def test_legacy_transitive_predecessor_stays_retired_after_archive(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "store", "demo")
+    old = store.add_record(kind=RecordKind.DECISION, title="Original layout")
+    assert old.file_path is not None
+    original = old.file_path.read_bytes()
+    middle = store.add_record(kind=RecordKind.DECISION, title="Intermediate layout", supersedes=[old.id])
+    old.file_path.write_bytes(original)  # Simulate the unfinished predecessor update from v0.2.
+    latest = store.add_record(kind=RecordKind.DECISION, title="Latest layout", supersedes=[middle.id])
+    assert not store.search_records(query="Original layout")
+    store.archive_item(latest.id)
+    assert not store.search_records(query="Original layout")
+    assert store.get_item(old.id).status == RecordStatus.SUPERSEDED

@@ -1,43 +1,37 @@
 # Compatibility
 
-This page says what 0.2.0 installs and what was actually executed. A hook file is not a live session.
+StateLore 0.3.0rc1 uses the same local CLI and skill across hosts. Codex, Cursor, and Claude Code have command-hook adapters that deliver a fixed reminder. The agent reads memory through `statelore brief` and saves a note or handoff in its current turn. Stop records lifecycle state without scheduling another model turn.
 
-## Lifecycle
+## Host evidence
 
-| Application | User-level files | Automatic recovery | Automatic checkpoint | Live session in this release |
-| --- | --- | --- | --- | --- |
-| Codex | `~/.agents/skills/statelore`, `~/.codex/AGENTS.md`, `~/.codex/hooks.json` | Session start and the first substantial prompt, once per session | Later work can request another save, up to three times | Codex CLI 0.169.0, Windows, isolated profile. See the live notes below. |
-| Cursor | `~/.agents/skills/statelore`, `~/.cursor/hooks.json` | Session start, once per session | One stop follow-up after a substantial prompt | Not run. Cursor 3.32.10 is installed. A chat was not started in the owner's profile. |
-| Claude Code | Skill or a short `CLAUDE.md` pointer, `~/.claude/settings.json` | Session start and the first substantial prompt | Skill and the agent's own save. Stop does not force another turn. | Not run. The `claude` command was not on `PATH`. |
-| Antigravity | `~/.agents/skills/statelore` only | Skill | Skill | Hooks are not installed. The contract was not confirmed. |
-| Other agents | Skill and CLI | The agent runs `statelore brief` | The agent runs `statelore note` or `statelore handoff` | Manual CLI only. |
+| Host and scope | Candidate integration | Evidence |
+| --- | --- | --- |
+| Codex CLI 0.169.0, Windows and TradeLab-CI WSL | User hooks for `SessionStart`, `UserPromptSubmit`, `PostCompact`, `Interrupt`, `Stop`, and `SessionEnd`. StateLore uses the host's `CODEX_THREAD_ID` for checkpoint attribution in a known generation. | Executable and version verified on both platforms. Handler and process tests cover the candidate. Live qualification with ordinary permissions is pending. [Hooks](https://learn.chatgpt.com/docs/hooks), [0.169.0 shell environment](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/core/src/unified_exec/process_manager.rs) |
+| Cursor Desktop 3.32.10, Windows local workspace | User hooks for `sessionStart`, `beforeSubmitPrompt`, `stop`, and `sessionEnd`. `sessionStart` is asynchronous. The skill provides a path to recovery when first-turn delivery matters. | Desktop installation and version verified. Candidate adapter is contract-tested. First-turn hook delivery and model-shell session attribution are unverified. [Hooks](https://cursor.com/docs/hooks), [Skills](https://cursor.com/docs/skills) |
+| Claude Code | Skill and user hooks for `SessionStart`, `UserPromptSubmit`, `Stop`, and `SessionEnd`. | Candidate adapter is contract-tested. Claude Desktop 6.28899.6.0 is installed on Windows. Standalone Claude Code CLI and a signed-in local Code session are unverified. [Hooks](https://code.claude.com/docs/en/hooks), [Desktop Code](https://code.claude.com/docs/en/desktop) |
+| Antigravity App 2.35.2, Windows | Portable skill. | Desktop installation and version verified. Google documents App and CLI hooks separately. CLI installation and live skill use are unverified. [Hooks](https://antigravity.google/docs/hooks), [Plugins](https://antigravity.google/docs/plugins) |
+| Other agents | Portable skill or manual CLI. | Check skill discovery and CLI access in the actual host. |
 
-Handler tests cover the JSON each application documents, deduplication, cancellation, empty projects, and merging an existing hook file. One test spawns `python -m statelore hook` as a process. That is the command the install writes. It is not the application starting a session.
+Record the highest level observed for the exact revision, host version, OS, profile, permissions, and date. The progression is documented, implemented, contract-tested, installed or discovered, hook fired, skill invoked, model used memory, semantic checkpoint saved, independent resume, then cross-agent verified. The handler and subprocess tests establish command and JSON behavior. Later levels require live host evidence.
 
-## This revision
+Codex keeps operational markers per checkout, app, profile, and identified session. `PostCompact` makes the reminder eligible again. `Interrupt` can mark an unfinished turn when no handoff was saved. The interruption marker carries no semantic result. Other hosts use their supported events and session identifiers. An unattributed save still writes the note or handoff to the approved store.
 
-- Windows, CPython 3.12: `pytest`, `ruff`, and strict `mypy`.
-- The context benchmark in `docs/benchmarks/context-size.md`, with tiktoken `o200k_base`. No model API was called.
-- Windows symlink creation can fail with WinError 1314. Those assertions run where the link can be created.
+Hosts running remotely need separately approved access to a store within their environment. Local Cursor user hooks are unavailable to Cursor cloud agents. OpenAI supports manually installed Codex desktop plugins with lifecycle hooks. Public directory eligibility excludes plugins containing lifecycle hooks. [Cursor cloud hook sources](https://cursor.com/docs/hooks#configuration-sources), [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins#bundled-mcp-servers-and-lifecycle-hooks)
 
-Earlier releases were checked by `.github/workflows/ci.yml` on their own commits: Ubuntu 3.11, 3.12, and 3.13, Windows 3.12, and macOS 3.12. A green run of the 0.2.0 commit is the confirmation for this revision.
+The package requires Python 3.11 or later. The CI workflow defines Ubuntu jobs for 3.11–3.13 and Windows and macOS jobs for 3.12. Symlink assertions run where the platform permits symlink creation. Use results from the candidate revision to establish package verification. [CI matrix](../.github/workflows/ci.yml)
 
-## Codex CLI live session
+## Live evidence and blockers
 
-Codex CLI 0.169.0 on Windows, isolated `CODEX_HOME`, disposable project. The prompts did not name StateLore.
+The 0.2.0 baseline at `5b16000709d942db57e03d76c6f6e4e979971e53` ran three model turns in Codex CLI 0.169.0 on Windows with an isolated `CODEX_HOME`. An initial session used a stored decision, a later turn saved a handoff, and an independent session recovered it. That run used full access after the usual sandbox blocked the shell, and used the one-invocation hook trust bypass for `exec`. It establishes behavior for those exceptional permissions. Reported usage was 484,608 input tokens including 422,528 cached tokens, and 1,317 output tokens. Reasoning usage was unreported. [Baseline record](https://github.com/Etern41/StateLore/blob/5b16000709d942db57e03d76c6f6e4e979971e53/docs/compatibility.md)
 
-- A new session ran `statelore brief` and wrote `NOTES.md` from the stored decision not to use a database.
-- The stop hook ran. The model saved nothing, because the decision was already stored.
-- A later turn in the same thread saved handoff `ho-20261129-185547-56660099`, next step: mention `NOTES.md` in `README.md`.
-- An independent session ran `statelore brief` and answered with that decision and that next step. Its stop hook also saved nothing new.
+On 2026-11-30, the native Windows CLI preflight `codex sandbox -P :workspace` returned `registered Core process has no package identity`. The isolated profile also lacked a signed-in session. In TradeLab-CI, the initial isolated preflight encountered a bundled `bwrap` mismatch. Network and authentication for the isolated WSL profile remain unconfirmed. Candidate live checkpoint, independent resume, and cross-agent recovery are pending.
 
-Provider usage for those three turns: 484,608 input tokens, including 422,528 cached input tokens, and 1,317 output tokens. Cached tokens are included in the input figure, not added again. No reasoning tokens were reported.
+## Bounded live pilot
 
-The default sandbox blocked the shell, so the recorded run used full access in the disposable project only. `exec` cannot show the `/hooks` review screen, so the run used the documented one-shot trust bypass. An interactive install still asks the user to trust the hook once.
+Start with the [isolated setup](install.md#isolate-a-live-pilot). Run a single smoke trajectory before the paired pilot. Use a small synthetic project and an objective acceptance test. In the first substantial turn, produce a decision or unfinished checkpoint the next task actually needs. Require a second, independent session to apply that result to the task. Use neutral prompts without StateLore, recovery, or save instructions. Include a trivial prompt and continued work after a previous save. Confirm that saves happened in the original turns and that cancel, retry, and restart preserve the observed boundaries.
 
-## Not claimed
+For the paired pilot use six varied held-out trajectories, with at least two repeats where the existing subscription budget permits. Cover unfinished work across sessions, older negative evidence, changing or conflicting facts, compaction or interruption, branch switches or parallel work, and non-Git or noncoding work. Compare equivalent fresh runs with native defaults, native supplementary memory disabled where supported, a short manual Markdown handoff, 0.2.0, and the candidate. Counterbalance run order. Keep the model, effort, permissions, task data, and grader fixed within each comparison. Record an unavailable arm if its exact revision cannot run under those permissions.
 
-- No Mac was used outside GitHub-hosted macOS.
-- Cursor, Claude Code, and Antigravity did not run a live session.
-- A cloud agent does not see this machine's store unless that environment can read it. StateLore does not copy it there.
-- Python 3.11 and 3.13 are in the Ubuntu CI jobs. The local run used 3.12.
+Record task success, recovered constraints, repeated tools, turn and tool counts, time to first useful action, end-to-end time, local overhead, and provider-reported usage where available. Keep numeric metrics and redacted evidence of hook, save, and resume events. `codex exec --json` has usage totals but omits hook completion events. Collect hook evidence from the interactive client or app-server notifications. Count cached input within reported input and avoid double-counting cumulative or reasoning totals. Use the existing authorized subscription. Stop on admission or budget failure. [Codex non-interactive telemetry](https://learn.chatgpt.com/docs/non-interactive-mode), [0.169.0 JSONL event processor](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs)
+
+After the smoke passes, try one real cross-agent trajectory if both hosts are authorized. Save a synthetic handoff in Codex and open the same disposable project and approved store in a fresh local Cursor session. Prove use of the handoff with the task outcome. Track project-level skill recovery and automatic hook delivery through their observed evidence. Retain only the redacted receipts and measurements from the runs.

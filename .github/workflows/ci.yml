@@ -1,5 +1,4 @@
-# Tests and typecheck. This workflow is configured; it has not been executed yet.
-# A green local Linux run does not mean these jobs have passed.
+# Tests and typecheck for each supported platform in the matrix.
 name: CI
 
 on:
@@ -23,6 +22,8 @@ jobs:
             python: "3.12"
           - os: ubuntu-latest
             python: "3.13"
+          - os: ubuntu-latest
+            python: "3.14"
           - os: windows-latest
             python: "3.12"
           - os: macos-latest
@@ -44,3 +45,8 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python -m pytest
+      - name: Build and check distributions
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          python -m build
+          python -m twine check dist/*

@@ -44,6 +44,7 @@ class GitState:
     dirty_count: int = 0
     is_detached: bool = False
     identity_uncertain: bool = False
+    dirty_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,7 @@ def _run_git(cwd: Path, args: list[str], *, timeout: float = 5.0) -> subprocess.
         return None
     try:
         return subprocess.run(
-            [executable, "--no-optional-locks", *args],
+            [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -71,13 +72,13 @@ def _run_git(cwd: Path, args: list[str], *, timeout: float = 5.0) -> subprocess.
             errors="replace",
             timeout=timeout,
             check=False,
-            env={**os.environ, "LC_ALL": "C"},
+            env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
 
 
-def inspect_git(workspace: Path, *, identity_only: bool = False, timeout: float = 5.0) -> GitState:
+def inspect_git(workspace: Path, *, identity_only: bool = False, include_dirty: bool = True, timeout: float = 5.0) -> GitState:
     """Inspect optional Git state for ``workspace``."""
     resolved = workspace.resolve()
     if shutil.which("git") is None:
@@ -111,7 +112,7 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, timeout: float 
     sym = run(repo_root, "symbolic-ref", "--quiet", "--short", "HEAD")
     branch = sym.stdout.strip() if sym and sym.returncode == 0 else None
     if identity_only and branch:
-        return GitState(available=True, is_repo=True, repo_root=repo_root, git_common_dir=common_dir, branch=branch)
+        return GitState(available=True, is_repo=True, repo_root=repo_root, git_common_dir=common_dir, branch=branch, dirty_known=False)
 
     head_sha: str | None = None
     head_res = run(repo_root, "rev-parse", "--verify", "HEAD")
@@ -123,10 +124,12 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, timeout: float 
         branch = f"detached@{head_sha[:10]}"
 
     dirty_count = 0
-    if not identity_only:
+    dirty_known = False
+    if not identity_only and include_dirty:
         status_res = run(repo_root, "status", "--porcelain")
         if status_res is not None and status_res.returncode == 0:
             dirty_count = sum(1 for line in status_res.stdout.splitlines() if line.strip())
+            dirty_known = True
 
     return GitState(
         available=True,
@@ -138,13 +141,14 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, timeout: float 
         dirty_count=dirty_count,
         is_detached=is_detached,
         identity_uncertain=branch is None,
+        dirty_known=dirty_known,
     )
 
 
 def check_commit_ancestry(git_state: GitState, recorded_sha: str | None) -> AncestorCheck:
     """Verify whether ``recorded_sha`` is exact, an ancestor of HEAD, diverged, or missing."""
     if not git_state.available:
-        return AncestorCheck(status="git_unavailable", detail="git executable not found on PATH")
+        return AncestorCheck(status="git_unavailable", detail="Git could not verify the workspace")
     if not git_state.is_repo or git_state.repo_root is None:
         return AncestorCheck(status="non_git", detail="Workspace is not a Git repository")
     if not recorded_sha:
@@ -161,21 +165,29 @@ def check_commit_ancestry(git_state: GitState, recorded_sha: str | None) -> Ance
     if recorded_sha == git_state.head_sha:
         return AncestorCheck(status="exact", commits_ahead=0, detail="Matches current HEAD")
 
-    exists_res = _run_git(git_state.repo_root, ["cat-file", "-e", f"{recorded_sha}^{{commit}}"])
-    if exists_res is None or exists_res.returncode != 0:
+    deadline = time.monotonic() + 2.0
+    root = git_state.repo_root
+    exists_res = _run_git(root, ["cat-file", "-e", f"{recorded_sha}^{{commit}}"], timeout=deadline - time.monotonic())
+    if exists_res is None:
+        return AncestorCheck(status="git_unavailable", detail="Git timed out checking the recorded revision")
+    if exists_res.returncode != 0:
         return AncestorCheck(
             status="missing_commit",
             detail=f"Recorded commit {recorded_sha[:12]} is not present in this repository (history rewritten or pruned).",
         )
 
     anc = _run_git(
-        git_state.repo_root,
+        root,
         ["merge-base", "--is-ancestor", recorded_sha, git_state.head_sha],
+        timeout=deadline - time.monotonic(),
     )
-    if anc is not None and anc.returncode == 0:
+    if anc is None or anc.returncode not in (0, 1):
+        return AncestorCheck(status="git_unavailable", detail="Git could not determine ancestry")
+    if anc.returncode == 0:
         cnt = _run_git(
-            git_state.repo_root,
+            root,
             ["rev-list", "--count", f"{recorded_sha}..{git_state.head_sha}"],
+            timeout=deadline - time.monotonic(),
         )
         ahead = int(cnt.stdout.strip()) if cnt is not None and cnt.returncode == 0 and cnt.stdout.strip().isdigit() else None
         detail = (

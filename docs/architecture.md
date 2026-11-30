@@ -13,10 +13,13 @@ OS data directory
     records/*.md
     handoffs/*.md
     archive/
-    cache/index.json            derived; safe to delete
+    .transaction.json          clean generation or pending private write
+    cache/                     optional diagnostics; safe to delete
 
 OS config directory
   statelore/trusted-stores.json paths you confirmed in a terminal
+  statelore/store-transactions/ write intent for connected stores
+  statelore/lifecycle/         per-checkout host event state
   statelore/plans/<id>.json     one install preview each
   statelore/installs/*.json     which integration files this product owns
   statelore/backups/            pre-image copies for rollback
@@ -61,6 +64,6 @@ Without Git, identity is the normalized path. Windows `C:\Users\demo\repo` and W
 
 ## What is deliberately absent
 
-No database, vector index, server, plugin loader, or background process. No custom cryptography. Separation between projects is the directory boundary plus the refusal to follow `..` and symlinks out of a root. That is not cryptographic isolation.
+The core uses the standard library and has no server, daemon, or external index. Directory checks reject parent traversal, symlinks, and reparse points within the selected store.
 
-The cache index can drift or disappear. The next command rebuilds what it needs from Markdown. A corrupt record is reported and skipped. The rest of the store stays readable.
+Readers scan Markdown so a manual edit with an unchanged size and modification time remains visible. The journal fences coordinated writes on one local filesystem. Pending intent carries expected file contents by hash and is replayed under the lock. An unexpected edit leaves the transaction pending for inspection. Corrupt records are reported and skipped when the rest of the view can be read safely.

@@ -5,7 +5,8 @@ StateLore stores what you explicitly write. It does not import chat transcripts,
 ## What is written
 
 - One Markdown file per record or handoff, plus `store.toml`.
-- A derived `cache/index.json` and, when you use `run`, a log under the cache directory.
+- A small transaction marker and temporary write intent for interrupted updates. Intent for a connected project store lives in private StateLore configuration.
+- A bounded local cache log for each explicit `run` command. Command arguments are omitted.
 - If you install integrations: a manifest, backups of replaced files, and an uninstall receipt. Those live in the config directory, not in the store.
 - Git metadata on a record is the branch name and the commit id of the workspace at write time, unless you passed `--no-git`. It is not a copy of the repository.
 
@@ -25,7 +26,7 @@ Until you archive, retract, delete, or remove the files.
 - `retract` keeps the item and records the reason you passed.
 - `delete --yes` unlinks that one file.
 - Uninstall does not delete the store.
-- Removing `cache/` only drops the index and run logs. The next command rebuilds the index from Markdown.
+- Removing `cache/` drops optional diagnostics and run logs. StateLore reads Markdown on the next command. Preserve the transaction marker and any pending write intent during store recovery.
 
 To remove a project store, export first if you still want a copy, then delete that store directory. Confirm the path with `statelore doctor` or by passing `--store` so you do not delete a different project.
 

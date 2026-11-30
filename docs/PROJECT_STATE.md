@@ -1,25 +1,15 @@
 # Project state
 
-Status date: 29 November 2026. Version 0.2.0. The source is https://github.com/Etern41/StateLore. The last published release is 0.1.4 at `9c4de77546158ed00c42d84e9693eb650082889f`.
+Status date 2026-11-30. The last published release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. Its CI and release workflows passed and PyPI lists that version. This checkout prepares local candidate `0.3.0rc1`.
 
-## Decisions
+## Decisions and evidence
 
-- The public name is StateLore. The package, command, and skill directory are `statelore`.
-- The license is Apache-2.0.
-- Markdown files are the source of truth. The cache index is derived. There is no second data directory and no older project filename.
-- `.statelore.toml` can only lower the brief budget. It cannot choose a store or a project id.
-- User setup may install documented lifecycle hooks. Project setup does not. A hook sends a reminder to run `statelore brief`. It does not copy notes into system or developer context. A stop follow-up can happen again after later work, at most three times, and does not resume a cancelled turn. A save belongs to one session.
-- A no-query brief keeps one current decision, one negative result, and one error inside the record cap. Search can address a record by id. Identical notes and identical open handoffs are not stored twice.
-- A newer note does not replace an older one. A lower confidence cannot override `verified` unless `--force-supersede` is passed.
-- Parallel open handoffs in one checkout and branch are ambiguous.
+- Markdown schema v1 remains canonical. Related edits use a bounded journal with preimage checks and a generation fence. Approved stores keep trusted journal intent outside the connected project. CLI reads reconcile external content by scanning Markdown.
+- The index spike measured FTS5 gains on large fixtures and exposed small-store overhead and missing partial-term matches. The candidate retains one scan-based lexical scorer and removes eager index writes. See the [reproducible comparison](benchmarks/rc-performance.md).
+- A host can receive a fixed recall reminder. Session state tracks issuance and observable work boundaries. The stop hook returns without asking for another model turn.
+- Briefs prioritize the handoff, linked records, and incomplete or conflicting context. `--max-chars` measures the rendered Unicode characters including the final newline.
+- A connection now binds to the physical directory. Owners reconfirm legacy grants or replaced directories. User Markdown and explicit historical lookup remain available.
 
-## What this release does not claim
+## Qualification
 
-- Codex CLI 0.169.0 was qualified in an isolated profile: brief on a new session, a handoff on a later turn, and recovery of that handoff in a second session. Cursor, Claude Code, and Antigravity had no live session. Antigravity hooks are not installed. The owner's Codex profile was not modified.
-- Tokenizer counts in `docs/benchmarks/context-size.md` are not a model bill.
-- `verified` is the writer's claim, not a signature.
-- A killed process does not preserve reasoning that was never written.
-
-## Supply chain
-
-Do not create a `v0.2.0` tag until the owner asks. That tag runs `.github/workflows/release.yml` and publishes through PyPI Trusted Publishing. Do not replace the 0.1.0–0.1.4 artifacts.
+The [compatibility matrix](compatibility.md) lists local verification and remaining host gates. The [performance report](benchmarks/rc-performance.md) gives source pins and environment details. Confirm exact-commit CI and preserve version-matched local build artifacts before grading the candidate. Release publication requires the owner's separate decision.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0rc1 — 2026-11-30
+
+- Compile smaller recovery briefs around the current handoff and its record IDs. Preserve conflict and omission signals within the text and JSON budgets.
+- Recover interrupted Markdown writes and check read generations. Keep superseded predecessors retired when a replacement is archived or removed.
+- Revalidate store connections against the approved directory identity. Reconfirm a connection made by an older version before using that directory.
+- Use one lexical scorer for brief and search. Preserve strict Markdown reconciliation and skip unnecessary index rebuilds.
+- Issue short lifecycle reminders, distinguish note and handoff receipts, and remove automatic follow-up turns. Bound command capture and withhold recognized credential output.
+
 ## 0.2.0 — 2026-11-29
 
 User setup can install documented lifecycle hooks for Codex, Cursor, Claude Code, and Antigravity. A session start sends a short reminder to run `statelore brief`. The notes stay in that command's output and are not copied into system or developer instructions. Later work in the same conversation can request another checkpoint, up to three times. A cancelled turn is not resumed. One session's save does not clear another session's unfinished work. A note is not treated as a finished task. Session end records only that substantial work ended without a save. An empty project adds no context. `statelore lifecycle disable` removes the hook commands with an atomic replace and keeps the notes. Antigravity receives the skill only. A new request in a session clears the earlier saved flag so later unfinished work can still be recorded. Codex session-end hooks use a 3 second timeout, which Codex 0.169.0 accepts. The hook command accepts its integration id so the installed command can start.

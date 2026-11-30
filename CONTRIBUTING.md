@@ -11,7 +11,7 @@ python -m mypy
 python -m pytest
 ```
 
-Python 3.11 or newer is required. The CI workflow also typechecks and tests on a matrix, but a local run is the check that has actually been executed in this workspace (Linux, Python 3.12).
+Python 3.11 or newer is required. CI runs the same checks on its platform matrix. Use the exact revision's results for release evidence.
 
 ## Design constraints
 
@@ -24,6 +24,6 @@ Python 3.11 or newer is required. The CI workflow also typechecks and tests on a
 
 ## Publication
 
-Do not tag a release, upload to PyPI, or register the package name until the owner confirms the name, the Apache-2.0 proposal, and the repository URL. `pyproject.toml` intentionally has no project URLs yet. The release workflow is prepared and pinned; running it still requires a GitHub tag plus a protected `pypi` environment and Trusted Publishing configured by the owner.
+Tagging a release requires the owner's explicit approval. The pinned release workflow uses the protected `pypi` environment and Trusted Publishing. Build and test release candidates locally from their exact revision.
 
 Before any public push of history, review the root commit metadata. It already records the repository creator. Do not rewrite that history unless the owner explicitly asks.

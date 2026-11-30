@@ -202,6 +202,30 @@ def test_config_inside_the_project_cannot_approve_a_store(
     assert note.read_bytes() == before
 
 
+def test_replacing_connected_store_requires_new_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from statelore.cli import main
+    from statelore.model import RecordKind
+    from statelore.store import MemoryStore
+
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("statelore.cli.confirm_owner", lambda _prompt: True)
+    project = tmp_path / "project"
+    local = project / ".statelore"
+    MemoryStore(local, "demo").init()
+    request = ["--workspace", str(project)]
+    assert main([*request, "store", "allow"]) == 0
+    local.rename(project / "original-memory")
+    MemoryStore(local, "other").add_record(kind=RecordKind.FACT, title="unapproved replacement")
+    capsys.readouterr()
+    assert main([*request, "brief"]) == 0
+    output = capsys.readouterr().out
+    assert "unapproved replacement" not in output
+    assert "confirm" in output.lower()
+    assert main([*request, "note", "--kind", "fact", "--title", "Must not write"]) != 0
+
+
 def test_old_user_data_dir_is_not_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "datahome"
     monkeypatch.delenv("STATELORE_HOME", raising=False)

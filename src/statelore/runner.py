@@ -1,15 +1,17 @@
-"""Optional bounded non-interactive command runner (`statelore run`).
-
-Executes an explicit argv list (never via ``shell=True`` and never sourced from
-memory records), saves the full output to a local cache log file, and emits a
-compact digest emphasizing failures, warnings, and head/tail lines.
-"""
+"""Bounded capture of an explicitly supplied non-interactive command."""
 
 from __future__ import annotations
 
+import math
+import os
 import re
+import signal
 import subprocess
+import sys
+import threading
 import time
+import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +19,9 @@ from pathlib import Path
 from statelore.errors import UsageError
 from statelore.paths import get_cache_dir, slugify
 from statelore.safe_fs import atomic_write_text
-from statelore.security import neutralize_boundary_markers
+from statelore.security import neutralize_boundary_markers, scan_for_secrets
+
+_MAX_OUTPUT_BYTES = 2_000_000
 
 _HIGHLIGHT_RE = re.compile(
     r"(?i)\b(?:error|failed|failure|traceback|panic|exception|fatal|assert(?:ion)?error)\b"
@@ -37,6 +41,7 @@ class RunResult:
     total_chars: int
     log_path: str
     digest_lines: list[str]
+    output_truncated: bool = False
 
 
 def run_bounded_command(
@@ -48,50 +53,86 @@ def run_bounded_command(
     max_lines: int = 40,
     max_chars: int = 4000,
 ) -> RunResult:
-    """Execute ``argv`` directly (no shell), persist full output, and return a compact digest."""
+    """Run an explicit command and retain a bounded prefix of its output."""
     if not argv or not argv[0].strip():
         raise UsageError("No command provided to `statelore run`. Usage: statelore run -- <cmd> [args...]")
-    if timeout_seconds <= 0:
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise UsageError("Timeout must be a positive number of seconds.")
+    if any("\x00" in argument for argument in argv):
+        raise UsageError("Command arguments cannot contain NUL.")
 
     resolved_cwd = cwd.resolve()
     target_log_dir = (log_dir if log_dir is not None else get_cache_dir() / "logs").resolve()
     target_log_dir.mkdir(parents=True, exist_ok=True)
 
     start = time.monotonic()
-    timed_out = False
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             argv,
             cwd=str(resolved_cwd),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_seconds,
-            check=False,
+            start_new_session=os.name == "posix",
         )
-        exit_code = proc.returncode
-        output = proc.stdout or ""
-        if len(output) > 2_000_000:
-            output = output[:2_000_000] + "\n[statelore run] Output truncated to 2000000 characters.\n"
-    except subprocess.TimeoutExpired as exc:
+    except OSError as exc:
+        raise UsageError(f"Cannot launch {Path(argv[0]).name!r}: {exc.strerror}") from exc
+
+    buffered = bytearray()
+    output_truncated = False
+    guard = threading.Lock()
+
+    def drain() -> None:
+        nonlocal output_truncated
+        if proc.stdout is None:
+            return
+        try:
+            with proc.stdout as stream:
+                while chunk := os.read(stream.fileno(), 65_536):
+                    with guard:
+                        space = _MAX_OUTPUT_BYTES - len(buffered)
+                        buffered.extend(chunk[:space])
+                        output_truncated |= len(chunk) > space
+        except OSError:
+            with guard:
+                output_truncated = True
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    deadline = start + timeout_seconds
+    try:
+        exit_code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        reader.join(timeout=max(0, deadline - time.monotonic()))
+        timed_out = reader.is_alive()
+    except subprocess.TimeoutExpired:
         timed_out = True
         exit_code = 124
-        output = exc.stdout if isinstance(exc.stdout, str) else ""
-        output = output + f"\n[statelore run] Command timed out after {timeout_seconds:.1f}s.\n"
-    except FileNotFoundError as exc:
-        raise UsageError(f"Executable not found: {argv[0]!r}") from exc
+    if timed_out:
+        exit_code = 124
+        with suppress(ProcessLookupError):
+            if sys.platform != "win32":
+                os.killpg(proc.pid, signal.SIGKILL)
+            elif proc.poll() is None:
+                proc.kill()
+        with suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=0.25)
+        reader.join(timeout=0.25)
+    with guard:
+        output = buffered.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        truncated = output_truncated or reader.is_alive()
+    if scan_for_secrets(output):
+        output = "[statelore run] Output withheld because it contains a possible credential.\n"
+    if truncated:
+        output += "\n[statelore run] Output capture is incomplete.\n"
+    if timed_out:
+        output += f"\n[statelore run] Command timed out after {timeout_seconds:.1f}s.\n"
 
     elapsed_ms = int((time.monotonic() - start) * 1000)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     cmd_slug = slugify(Path(argv[0]).name, fallback="cmd", max_len=24)
-    log_file = target_log_dir / f"{stamp}-{cmd_slug}.log"
+    log_file = target_log_dir / f"{stamp}-{cmd_slug}-{uuid.uuid4().hex[:12]}.log"
     header = (
-        f"# command: {' '.join(argv)}\n"
-        f"# cwd: {resolved_cwd}\n"
+        f"# executable: {cmd_slug}\n"
         f"# exit_code: {exit_code}\n"
         f"# timed_out: {timed_out}\n"
         f"# elapsed_ms: {elapsed_ms}\n"
@@ -102,7 +143,7 @@ def run_bounded_command(
     lines = output.splitlines()
     digest = _build_digest(lines, max_lines=max(6, max_lines), max_chars=max(400, max_chars))
     return RunResult(
-        command=list(argv),
+        command=[cmd_slug],
         cwd=str(resolved_cwd),
         exit_code=exit_code,
         timed_out=timed_out,
@@ -111,6 +152,7 @@ def run_bounded_command(
         total_chars=len(output),
         log_path=str(log_file),
         digest_lines=digest,
+        output_truncated=truncated,
     )
 
 
@@ -144,13 +186,13 @@ def _build_digest(lines: list[str], *, max_lines: int, max_chars: int) -> list[s
         if prev is not None and idx > prev + 1:
             skipped = idx - prev - 1
             marker = f"... [{skipped} line(s) omitted] ..."
-            result.append(marker)
-            used_chars += len(marker) + 1
+            if len(result) + 1 < max_lines and used_chars + len(marker) + 1 < max_chars:
+                result.append(marker)
+                used_chars += len(marker) + 1
         line = lines[idx]
         if len(line) > 300:
             line = line[:297] + "..."
-        if used_chars + len(line) + 1 > max_chars and result:
-            result.append("... [digest truncated to char budget] ...")
+        if len(result) >= max_lines or used_chars + len(line) + 1 > max_chars:
             break
         result.append(line)
         used_chars += len(line) + 1

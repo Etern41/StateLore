@@ -12,6 +12,7 @@ import json
 import platform
 import re
 import secrets
+import shutil
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Any
 from statelore import __version__
 from statelore.errors import ConflictError, SecurityError, StoreError, UsageError
 from statelore.git_info import inspect_git
-from statelore.lifecycle import hook_config_is_disposable, hook_config_path, merge_hook_config, strip_hook_config
+from statelore.lifecycle import codex_profile_dir, hook_config_is_disposable, hook_config_path, merge_hook_config, strip_hook_config
 from statelore.paths import detect_os_kind, get_config_dir, short_hash
 from statelore.safe_fs import (
     atomic_write_text,
@@ -123,8 +124,8 @@ def _load_manifest(path: Path) -> dict[str, Any] | None:
     if path.is_symlink():
         raise SecurityError(f"Refusing to trust a symlinked manifest: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = json.loads(safe_read_text(path.parent, path, max_bytes=_MAX_INSTRUCTION_BYTES))
+    except (OSError, StoreError, ValueError, RecursionError) as exc:
         raise StoreError(f"Install manifest is unreadable: {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise StoreError(f"Install manifest has an unexpected shape: {path}")
@@ -148,7 +149,7 @@ def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str
     """Report OS, Git, and which known agent directories exist. Does not scan the home tree."""
     home_dir = (home or Path.home()).resolve()
     ws = workspace.expanduser().resolve()
-    git_state = inspect_git(ws)
+    git_state = inspect_git(ws, include_dirty=False)
 
     def is_dir(path: Path) -> bool:
         try:
@@ -162,15 +163,23 @@ def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str
         except OSError:
             return False
 
+    try:
+        codex_profile = codex_profile_dir(home_dir)
+    except UsageError:
+        codex_profile = None
     present = {
-        "codex": is_dir(home_dir / ".codex") or is_dir(ws / ".codex"),
+        "codex": (codex_profile is not None and is_dir(codex_profile)) or is_dir(ws / ".codex"),
         "cursor": is_dir(home_dir / ".cursor") or is_dir(ws / ".cursor"),
         "claude": is_dir(home_dir / ".claude") or is_dir(ws / ".claude") or is_file(ws / "CLAUDE.md"),
         "antigravity": is_dir(home_dir / ".gemini") or is_dir(home_dir / ".antigravity") or is_dir(ws / ".antigravity"),
     }
-    recommended = ["generic", *[name for name, found in present.items() if found]]
-    if recommended == ["generic"] and not any(present.values()):
-        recommended = ["generic"]
+    commands = {
+        "codex": ("codex",), "cursor": ("cursor", "cursor-agent"), "claude": ("claude",), "antigravity": ("agy", "antigravity"),
+    }
+    runtime = {}
+    for app, names in commands.items():
+        runtime[app] = any(Path(path).is_absolute() and not Path(path).is_relative_to(ws) for path in map(shutil.which, names) if path)
+    recommended = ["generic", *[name for name, found in present.items() if found or runtime[name]]]
     return {
         "os": detect_os_kind(),
         "python": platform.python_version(),
@@ -182,9 +191,10 @@ def detect_environment(workspace: Path, *, home: Path | None = None) -> dict[str
             "head_sha": git_state.head_sha,
         },
         "agents_present": present,
+        "runtime_on_path": runtime,
         "recommended_targets": recommended,
         "limitations": [
-            "Detection only checks well-known directories. It does not scan the home directory.",
+            "Detection checks known config roots and executable discovery on PATH without running host commands.",
             "Cloud or sandboxed agents are not given this machine's memory automatically.",
             "Lifecycle hooks follow the documented user-level files. A file on disk is not proof an application loaded it.",
         ],
@@ -403,7 +413,7 @@ def plan_install(
     else:
         instructions = []
         if "codex" in targets:
-            instructions.append((home_dir / ".codex" / "AGENTS.md", True))
+            instructions.append((codex_profile_dir(home_dir) / "AGENTS.md", True))
         if "claude" in targets:
             instructions.append((home_dir / ".claude" / "CLAUDE.md", "codex" not in targets))
         if not instructions:
@@ -433,7 +443,7 @@ def plan_install(
         )
     if "antigravity" in targets and scope == "user":
         plan.notes.append(
-            "Antigravity gets the skill only. Its hook contract was not confirmed, so no hooks are installed."
+            "Antigravity gets the skill only. Live recovery through its hooks has not been qualified."
         )
     plan.notes.append("Install does not change MCP servers, model settings, permissions, or memory records.")
     return plan
