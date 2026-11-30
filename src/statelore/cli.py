@@ -126,7 +126,7 @@ def _build_parser() -> argparse.ArgumentParser:
     hand_p.add_argument("--related", action="append", default=[])
     hand_p.add_argument("--agent")
     hand_p.add_argument("--body", default="")
-    hand_p.add_argument("--no-git", action="store_true")
+    hand_p.add_argument("--no-git", action="store_true", help="Omit revision and working tree provenance. Keep the branch used for task isolation.")
     hand_p.add_argument("--allow-sensitive", action="store_true")
     hand_p.set_defaults(func=cmd_handoff)
 
@@ -254,9 +254,10 @@ def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState,
     workspace = Path(args.workspace).expanduser().resolve()
     if not workspace.exists() or not workspace.is_dir():
         raise UsageError(f"Workspace is not a directory: {workspace}")
+    omit_provenance = getattr(args, "no_git", False)
     git_state = inspect_git(
         workspace,
-        identity_only=args.command not in {"brief", "note", "handoff", "check"},
+        identity_only=omit_provenance or args.command not in {"brief", "note", "handoff", "check"},
         include_dirty=args.command in {"brief", "handoff"},
     )
     if git_state.identity_uncertain:
@@ -463,7 +464,8 @@ def cmd_brief(args: argparse.Namespace) -> int:
     )
     result.store_notice = ctx.store_notice
     result.store_origin = ctx.store_origin
-    attach_operational_notice(result, ctx.project_root)
+    if not ctx.git.identity_uncertain:
+        attach_operational_notice(result, ctx.project_root, branch=ctx.git.branch)
     if args.format == "json":
         print(json.dumps(brief_json_document(result), indent=2, ensure_ascii=False))
     else:
@@ -515,7 +517,7 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         next_step=args.next_step,
         status=HandoffStatus(args.status),
         checkout_id=compute_checkout_id(ctx.project_root),
-        branch=None if args.no_git else ctx.git.branch,
+        branch=ctx.git.branch,
         head_sha=None if args.no_git else ctx.git.head_sha,
         dirty_count=0 if args.no_git else ctx.git.dirty_count,
         agent=args.agent,
@@ -696,6 +698,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def _host_hint_lines(detected: dict[str, Any]) -> list[str]:
+    config = ", ".join(app for app, found in detected["config_hints"].items() if found)
+    commands = ", ".join(f"{app} ({', '.join(names)})" for app, names in detected["runtime_commands"].items() if names)
+    return [f"Config hints — {config or 'none'}", f"PATH launcher hints — {commands or 'none'}"]
+
+
 def cmd_detect(args: argparse.Namespace) -> int:
     from statelore.installer import detect_environment
 
@@ -705,7 +713,7 @@ def cmd_detect(args: argparse.Namespace) -> int:
         f"os: {detected['os']}",
         f"python: {detected['python']}",
         f"git: {'repo ' + (detected['git']['branch'] or '') if detected['git']['is_repo'] else 'not a repository'}",
-        "agents: " + ", ".join(name for name, present in detected["agents_present"].items() if present) or "none detected",
+        *_host_hint_lines(detected),
         "recommended targets: " + ",".join(detected["recommended_targets"]),
     ]
     _emit(args, "\n".join(lines), detected)
@@ -865,6 +873,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     lines = [
         f"statelore {report['product_version']}",
         f"os={report['environment']['os']} python={report['environment']['python']}",
+        *_host_hint_lines(report["environment"]),
         f"store={'not created' if store_ok is None else ('ok' if store_ok else 'has errors')}: {ctx.store.root}",
         report["network_default"],
     ]

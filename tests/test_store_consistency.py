@@ -112,22 +112,21 @@ def test_a_corrupt_archive_twin_does_not_expose_its_live_copy(tmp_path: Path, su
 
 
 def test_read_generation_is_shared_across_local_and_approved_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from statelore.safe_fs import iter_safe_files
-
     private = MemoryStore(tmp_path / "store", "demo")
     original = private.add_record(kind=RecordKind.DECISION, title="Old package format")
     approved = MemoryStore(private.root, "demo", journal_dir=tmp_path / "approval-profile")
     replaced = False
+    item_paths = MemoryStore._item_paths
 
-    def replace_during_scan(root: Path, directory: Path, **kwargs: object) -> list[Path]:
+    def replace_during_scan(store: MemoryStore, directory: Path, item_id: str | None = None) -> list[Path]:
         nonlocal replaced
-        paths = iter_safe_files(root, directory, **kwargs)
+        paths = item_paths(store, directory, item_id)
         if directory == approved.records_dir and not replaced:
             replaced = True
             private.add_record(kind=RecordKind.DECISION, title="New package format", supersedes=[original.id])
         return paths
 
-    monkeypatch.setattr("statelore.store.iter_safe_files", replace_during_scan)
+    monkeypatch.setattr(MemoryStore, "_item_paths", replace_during_scan)
     assert [record.title for record, _ in approved.search_records(query="package format")] == ["New package format"]
 
 

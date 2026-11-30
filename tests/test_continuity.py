@@ -484,3 +484,61 @@ def test_oversize_git_status_is_unknown_instead_of_clean(repo: Path, monkeypatch
     state = inspect_git(repo)
     assert state.is_repo and not state.identity_uncertain
     assert not state.dirty_known
+
+
+def test_no_git_handoff_recovers_only_on_its_branch(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("STATELORE_HOME", str(tmp_path / "home"))
+    args = ["--workspace", str(repo), "--format", "json"]
+    assert main([*args, "handoff", "--task", "docs", "--summary", "Outline ready", "--next-step", "Write section", "--no-git"]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["branch"] == "main"
+    assert saved["head_sha"] is None and saved["ancestor_sha"] is None
+
+    for selector in ([], ["--task", "docs"]):
+        assert main([*args, "brief", *selector]) == 0
+        current = json.loads(capsys.readouterr().out)
+        assert current["handoff_status"] == "matched"
+        assert current["matched_handoff"]["id"] == saved["id"]
+        assert current["handoff_ancestry"]["status"] == "no_recorded_sha"
+
+    git(repo, "switch", "-c", "side")
+    assert main([*args, "brief", "--task", "docs"]) == 0
+    other = json.loads(capsys.readouterr().out)
+    assert other["handoff_status"] == "other_scope_only"
+    assert other["matched_handoff"] is None
+
+
+def test_git_head_timeout_is_not_reported_as_missing_commit(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from statelore import git_info
+
+    recorded = git(repo, "rev-parse", "HEAD")
+    run_git = git_info._run_git
+
+    def time_out_head(directory: Path, args: list[str], *, timeout: float = 5.0):
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return None
+        return run_git(directory, args, timeout=timeout)
+
+    monkeypatch.setattr(git_info, "_run_git", time_out_head)
+    state = inspect_git(repo, include_dirty=False)
+    assert state.is_repo and state.branch == "main" and not state.identity_uncertain
+    assert state.head_sha is None
+    assert check_commit_ancestry(state, recorded).status == "git_unavailable"
+
+
+def test_missing_git_keeps_plain_folder_recovery_and_fences_git_checkouts(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "plain"
+    workspace.mkdir()
+    store = _store(tmp_path / "store")
+    store.add_handoff(task="docs", summary="Outline ready", next_step="Write section", checkout_id=compute_checkout_id(workspace))
+    monkeypatch.setattr("statelore.git_info.shutil.which", lambda _command: None)
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    brief = build_brief(store, workspace, task="docs")
+    assert brief.handoff_status == "matched"
+    assert brief.handoff_ancestry is not None and brief.handoff_ancestry.status == "non_git"
+    assert inspect_git(repo).identity_uncertain

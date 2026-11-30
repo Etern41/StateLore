@@ -52,9 +52,10 @@ class StoreJournal:
 
     def _item_path(self, relative: str) -> Path:
         item = PurePosixPath(relative)
-        if item.parts[:-1] not in _ITEM_DIRS or item.suffix != ".md" or item.as_posix() != relative:
+        if item.parts[:-1] not in _ITEM_DIRS or item.suffix.casefold() != ".md" or item.as_posix() != relative:
             raise SecurityError("Store transaction contains a path outside its Markdown item directories.")
-        validate_safe_slug(item.stem, field_name="transaction item ID")
+        if not item.stem.isascii() or validate_safe_slug(item.stem, field_name="transaction item ID") != item.stem.casefold():
+            raise SecurityError("Store transaction contains an invalid Markdown file name.")
         return self.root.joinpath(*item.parts)
 
     @staticmethod
@@ -97,7 +98,7 @@ class StoreJournal:
                 if edit.before is not None and (not isinstance(edit.before, str) or len(edit.before) != 64):
                     raise ValueError("invalid edit preimage")
                 self._validate_content(edit.after)
-            if len({edit.path for edit in edits}) != len(edits):
+            if len({edit.path.casefold() for edit in edits}) != len(edits):
                 raise ValueError("duplicate edit")
             identity = tuple(data.get("root_identity", ()))
             if edits and (len(identity) != 2 or any(type(value) is not int for value in identity)):
@@ -181,6 +182,8 @@ class StoreJournal:
             if self._file_digest(change.path) != change.before_digest:
                 raise ConflictError(f"Store item {relative} was edited before the transaction. Retry after checking the file.")
             entries.append(_Edit(relative, change.before_digest, change.contents))
+        if len({entry.path.casefold() for entry in entries}) != len(entries):
+            raise ConflictError("Store transaction contains multiple edits to one Markdown path.")
         generation = uuid.uuid4().hex
         identity = self._identity()
         document: dict[str, object] = {"generation": generation, "root_identity": identity, "edits": [asdict(edit) for edit in entries]}

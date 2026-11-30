@@ -50,6 +50,7 @@ class GitState:
     is_detached: bool = False
     identity_uncertain: bool = False
     dirty_known: bool = True
+    head_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,20 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, include_dirty: 
     """Inspect optional Git state for ``workspace``."""
     resolved = workspace.resolve()
     if shutil.which("git") is None:
-        return GitState(available=False, is_repo=False)
+        # A plain folder can still recover. A Git marker or override requires a
+        # verified identity before the CLI can choose its memory scope.
+        uncertain = any(name in os.environ for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"))
+        if not uncertain:
+            for directory in (resolved, *resolved.parents):
+                try:
+                    (directory / ".git").lstat()
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    pass
+                uncertain = True
+                break
+        return GitState(available=False, is_repo=False, identity_uncertain=uncertain)
 
     deadline = time.monotonic() + timeout
 
@@ -139,7 +153,7 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, include_dirty: 
     sym = run(repo_root, "symbolic-ref", "--quiet", "--short", "HEAD")
     branch = sym.stdout.strip() if sym and sym.returncode == 0 else None
     if identity_only and branch:
-        return GitState(available=True, is_repo=True, repo_root=repo_root, git_common_dir=common_dir, branch=branch, dirty_known=False)
+        return GitState(available=True, is_repo=True, repo_root=repo_root, git_common_dir=common_dir, branch=branch, dirty_known=False, head_known=False)
 
     head_sha: str | None = None
     head_res = run(repo_root, "rev-parse", "--verify", "HEAD")
@@ -169,12 +183,13 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, include_dirty: 
         is_detached=is_detached,
         identity_uncertain=branch is None,
         dirty_known=dirty_known,
+        head_known=head_res is not None,
     )
 
 
 def check_commit_ancestry(git_state: GitState, recorded_sha: str | None) -> AncestorCheck:
     """Verify whether ``recorded_sha`` is exact, an ancestor of HEAD, diverged, or missing."""
-    if not git_state.available:
+    if not git_state.available and (git_state.identity_uncertain or git_state.is_repo or recorded_sha):
         return AncestorCheck(status="git_unavailable", detail="Git could not verify the workspace")
     if not git_state.is_repo or git_state.repo_root is None:
         return AncestorCheck(status="non_git", detail="Workspace is not a Git repository")
@@ -186,6 +201,8 @@ def check_commit_ancestry(git_state: GitState, recorded_sha: str | None) -> Ance
         return AncestorCheck(status="missing_commit", detail=str(exc))
     if recorded_sha is None:
         return AncestorCheck(status="no_recorded_sha", detail="No Git revision recorded")
+    if not git_state.head_known:
+        return AncestorCheck(status="git_unavailable", detail="Git could not determine the current HEAD")
     if not git_state.head_sha:
         return AncestorCheck(status="missing_commit", detail="Repository has no HEAD commit yet")
 

@@ -1,6 +1,13 @@
 # Project state
 
-Status date 2026-11-30. The last published release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. Its CI and release workflows passed and PyPI lists that version. This checkout prepares local candidate `0.3.0rc1`.
+The last published release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. The starting candidate for the dependency-aware compiler is `54da77d732a9182d2100a98237366e68a0b33708` (`0.3.0rc1`). Its exact CI and live evidence are preserved separately. [RC1 qualification](benchmarks/rc1-qualification.md)
+
+## Dependency-aware compiler
+
+- Stabilize the baseline by fixing serialized brief admission, archive identity, Git applicability, lifecycle boundaries, and host detection.
+- Compare the stabilized Markdown store, a strictly reconciled derivative, and SQLite as the sole authority on isolated copies. Compare the same synthetic traces and record completeness, recovery, write cost, and migration behavior before choosing a storage contract.
+- Compare addressed task recovery to a full reference on the same snapshot. Include newly relevant records and conflicts, branch transitions, destructive changes, and concurrent writers. Keep a materialized view only if it provides an additional measured benefit.
+- Apply the supported-host qualification and build the candidate at the chosen revision. Real-store migration, a changed default storage contract, and publication require separate owner decisions.
 
 ## Decisions and evidence
 
