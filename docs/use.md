@@ -85,6 +85,8 @@ The brief budget counts rendered Unicode characters, including JSON formatting a
 
 `--no-git` on `note` omits the current commit and branch. On `handoff`, it omits the revision and working tree provenance. The branch still isolates the task. A handoff with unknown revision applicability reports `no_recorded_sha`. Older handoffs saved without branch scope in a Git checkout can be inspected with `get <id>` and saved again after verifying the intended branch.
 
+`brief --task <slug> --query <terms>` keeps the matching task's links alongside targeted recall. Applicable replacements can carry the task into a newer revision of its knowledge. Conflict groups and related topics and paths are evaluated on each fresh snapshot. `related_unavailable` counts invalid or withheld links. `related_omitted` counts available linked records excluded by output limits. A branch record can override a project record within its branch while preserving the original for other branches.
+
 ## Outline and run
 
 ```bash

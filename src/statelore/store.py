@@ -255,9 +255,15 @@ class MemoryStore:
         return snap
 
     @staticmethod
+    def _covers_scope(newer: KnowledgeRecord, older: KnowledgeRecord) -> bool:
+        return newer.scope != "branch" or (older.scope == "branch" and newer.branch == older.branch)
+
+    @staticmethod
     def _compatible_lineage(newer: KnowledgeRecord | Handoff, older: KnowledgeRecord | Handoff) -> bool:
         if isinstance(newer, KnowledgeRecord) and isinstance(older, KnowledgeRecord):
-            return older.confidence != Confidence.VERIFIED or newer.confidence == Confidence.VERIFIED
+            return MemoryStore._covers_scope(newer, older) and (
+                older.confidence != Confidence.VERIFIED or newer.confidence == Confidence.VERIFIED
+            )
         if isinstance(newer, Handoff) and isinstance(older, Handoff):
             return (newer.task, newer.checkout_id, newer.branch) == (older.task, older.checkout_id, older.branch)
         return False
@@ -459,6 +465,7 @@ class MemoryStore:
                     and old_rec.file_path is not None
                     and old_rec.file_path.parent == self.records_dir
                     and old_rec.status == RecordStatus.ACTIVE
+                    and self._covers_scope(rec, old_rec)
                 ):
                     old_rec.status = RecordStatus.SUPERSEDED
                     old_rec.updated_at = now

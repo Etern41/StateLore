@@ -1,6 +1,6 @@
 # Compatibility
 
-StateLore 0.3.0rc1 uses the same local CLI and skill across hosts. Codex, Cursor, and Claude Code have command-hook adapters that deliver a fixed reminder. The agent reads memory through `statelore brief` and saves a note or handoff in its current turn. Stop records lifecycle state without scheduling another model turn.
+StateLore uses the same local CLI and skill across hosts. Codex, Cursor, and Claude Code have command-hook adapters that deliver a fixed reminder. The agent reads memory through `statelore brief` and saves a note or handoff in its current turn. Stop records lifecycle state without scheduling another model turn.
 
 ## Host evidence
 
@@ -10,11 +10,18 @@ StateLore 0.3.0rc1 uses the same local CLI and skill across hosts. Codex, Cursor
 | Cursor Desktop 3.32.10, Windows local workspace | User hooks for `sessionStart`, `beforeSubmitPrompt`, `stop`, and `sessionEnd`. `sessionStart` is asynchronous. The skill provides a path to recovery when first-turn delivery matters. | Desktop installation and version verified. Candidate adapter is contract-tested. First-turn hook delivery and model-shell session attribution are unverified. [Hooks](https://cursor.com/docs/hooks), [Skills](https://cursor.com/docs/skills) |
 | Claude Code | Skill and user hooks for `SessionStart`, `UserPromptSubmit`, `Stop`, and `SessionEnd`. | Candidate adapter is contract-tested. Claude Desktop 6.28899.6.0 is installed on Windows. Standalone Claude Code CLI and a signed-in local Code session are unverified. [Hooks](https://code.claude.com/docs/en/hooks), [Desktop Code](https://code.claude.com/docs/en/desktop) |
 | Antigravity App 2.35.2, Windows | Portable skill. | Desktop installation and version verified. Google documents App and CLI hooks separately. CLI installation and live skill use are unverified. [Hooks](https://antigravity.google/docs/hooks), [Plugins](https://antigravity.google/docs/plugins) |
+| Gemini CLI | Portable skill through `.agents/skills`. The detector distinguishes Gemini CLI hints from Antigravity. | Host discovery is documented. Live StateLore use is unverified. [Skill discovery](https://geminicli.com/docs/cli/skills/#discovery-tiers) |
+| OpenCode | Portable skill through `.agents/skills`. | Host discovery is documented. Live StateLore use is unverified. [Skill discovery](https://opencode.ai/docs/skills/#discovery) |
+| GitHub Copilot CLI | Portable skill through `.agents/skills`. | Host discovery is documented. Live StateLore use is unverified. [Agent skills](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) |
 | Other agents | Portable skill or manual CLI. | Check skill discovery and CLI access in the actual host. |
 
 Record the highest level observed for the exact revision, host version, OS, profile, permissions, and date. The progression is documented, implemented, contract-tested, installed or discovered, hook fired, skill invoked, model used memory, semantic checkpoint saved, independent resume, then cross-agent verified. The handler and subprocess tests establish command and JSON behavior. Later levels require live host evidence.
 
-Codex keeps operational markers per checkout, app, profile, and identified session. `PostCompact` makes the reminder eligible again. `Interrupt` can mark an unfinished turn when no handoff was saved. The interruption marker carries no semantic result. Other hosts use their supported events and session identifiers. An unattributed save still writes the note or handoff to the approved store.
+Codex keeps operational markers per checkout, app, profile, and identified session. `PostCompact` makes the reminder eligible again. `Interrupt` can mark an unfinished turn when no handoff was saved. A missing terminal event leaves the outcome unknown. Other hosts use their supported events and session identifiers. An unattributed save still writes the note or handoff to the approved store.
+
+Memory availability, an issued reminder, and a completed `brief` command describe different boundaries. Hook receipts can establish issuance and CLI receipts can establish a retrieval call. Context retention across compaction or host changes requires separate evidence. The compiler sends a complete bounded brief when requested.
+
+The verified local workflows use the same CLI for brief, search, note and handoff. A separate MCP transport would need an environment that cannot run the CLI, equivalent store authorization, and measured benefit. [Local host evidence](benchmarks/rc1-qualification.md)
 
 Hosts running remotely need separately approved access to a store within their environment. Local Cursor user hooks are unavailable to Cursor cloud agents. OpenAI supports manually installed Codex desktop plugins with lifecycle hooks. Public directory eligibility excludes plugins containing lifecycle hooks. [Cursor cloud hook sources](https://cursor.com/docs/hooks#configuration-sources), [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins#bundled-mcp-servers-and-lifecycle-hooks)
 

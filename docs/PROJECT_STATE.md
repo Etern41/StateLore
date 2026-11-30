@@ -4,9 +4,9 @@ The last published release is [0.2.0](https://github.com/Etern41/StateLore/relea
 
 ## Dependency-aware compiler
 
-- Stabilize the baseline by fixing serialized brief admission, archive identity, Git applicability, lifecycle boundaries, and host detection.
-- Compare the stabilized Markdown store, a strictly reconciled derivative, and SQLite as the sole authority on isolated copies. Compare the same synthetic traces and record completeness, recovery, write cost, and migration behavior before choosing a storage contract.
-- Compare addressed task recovery to a full reference on the same snapshot. Include newly relevant records and conflicts, branch transitions, destructive changes, and concurrent writers. Keep a materialized view only if it provides an additional measured benefit.
+- Stabilized baseline `0ca9bd31e7fa6934677650e6237085f2c5c82ddb` fixes serialized brief admission, archive identity and unreadable retirement history, Git applicability, lifecycle boundaries, and host detection. The exact archive passed 142 tests on Windows and all 144 in WSL. Windows skipped the symlink and case-distinct filename tests.
+- Gate S keeps canonical Markdown for the runtime. Strict projection retained manual-edit freshness and slowed fresh recovery. Canonical SQLite accelerated matched recovery and writes on isolated copies. It failed the storage replacement and legacy migration gates. [Comparison and decision](benchmarks/dependency-storage.md)
+- The compiler resolves explicit links to currently applicable replacements and expands their conflict groups on a fresh snapshot. A positive-ID read missed an inserted conflict in the ablation. Confirming a memo hit against the complete snapshot cost more than compiling at 10,000 records. [Task-view observations](../benchmarks/results/dependency-views.json)
 - Apply the supported-host qualification and build the candidate at the chosen revision. Real-store migration, a changed default storage contract, and publication require separate owner decisions.
 
 ## Decisions and evidence
