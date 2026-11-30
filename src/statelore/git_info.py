@@ -6,9 +6,11 @@ is not a Git repository, functions degrade cleanly to ``non_git`` / ``git_unavai
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +43,7 @@ class GitState:
     head_sha: str | None = None
     dirty_count: int = 0
     is_detached: bool = False
+    identity_uncertain: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,11 +56,14 @@ class AncestorCheck:
 
 
 def _run_git(cwd: Path, args: list[str], *, timeout: float = 5.0) -> subprocess.CompletedProcess[str] | None:
-    if shutil.which("git") is None:
+    if timeout <= 0:
+        return None
+    executable = shutil.which("git")
+    if executable is None or not Path(executable).is_absolute() or Path(executable).is_relative_to(cwd):
         return None
     try:
         return subprocess.run(
-            ["git", *args],
+            [executable, "--no-optional-locks", *args],
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -65,52 +71,62 @@ def _run_git(cwd: Path, args: list[str], *, timeout: float = 5.0) -> subprocess.
             errors="replace",
             timeout=timeout,
             check=False,
+            env={**os.environ, "LC_ALL": "C"},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
 
 
-def inspect_git(workspace: Path) -> GitState:
+def inspect_git(workspace: Path, *, identity_only: bool = False, timeout: float = 5.0) -> GitState:
     """Inspect optional Git state for ``workspace``."""
     resolved = workspace.resolve()
     if shutil.which("git") is None:
         return GitState(available=False, is_repo=False)
 
-    top = _run_git(resolved, ["rev-parse", "--show-toplevel"])
-    if top is None or top.returncode != 0 or not top.stdout.strip():
-        return GitState(available=True, is_repo=False)
+    deadline = time.monotonic() + timeout
 
-    repo_root = Path(top.stdout.strip()).resolve()
+    def run(directory: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+        return _run_git(directory, list(args), timeout=deadline - time.monotonic())
 
-    common_dir: Path | None = None
-    common = _run_git(repo_root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-    if common is not None and common.returncode == 0 and common.stdout.strip():
-        common_dir = Path(common.stdout.strip()).resolve()
+    top = run(resolved, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+    if top is None:
+        return GitState(available=False, is_repo=False, identity_uncertain=True)
+    if top.returncode != 0:
+        return GitState(available=True, is_repo=False, identity_uncertain="not a git repository" not in top.stderr.lower())
+
+    paths = top.stdout.splitlines()
+    if len(paths) == 2 and all(Path(path).is_absolute() for path in paths):
+        repo_root, common_dir = (Path(path).resolve() for path in paths)
     else:
-        # Fallback for older git versions without --path-format=absolute
-        common_rel = _run_git(repo_root, ["rev-parse", "--git-common-dir"])
-        if common_rel is not None and common_rel.returncode == 0 and common_rel.stdout.strip():
-            raw_common = Path(common_rel.stdout.strip())
-            common_dir = raw_common.resolve() if raw_common.is_absolute() else (repo_root / raw_common).resolve()
+        # Older Git echoes the unsupported --path-format argument.
+        root = run(resolved, "rev-parse", "--show-toplevel")
+        if root is None or root.returncode != 0 or not root.stdout.strip():
+            return GitState(available=False, is_repo=False, identity_uncertain=True)
+        repo_root = Path(root.stdout.strip()).resolve()
+        common = run(repo_root, "rev-parse", "--git-common-dir")
+        if common is None or common.returncode != 0 or not common.stdout.strip():
+            return GitState(available=False, is_repo=True, repo_root=repo_root, identity_uncertain=True)
+        common_dir = (repo_root / common.stdout.strip()).resolve()
+
+    sym = run(repo_root, "symbolic-ref", "--quiet", "--short", "HEAD")
+    branch = sym.stdout.strip() if sym and sym.returncode == 0 else None
+    if identity_only and branch:
+        return GitState(available=True, is_repo=True, repo_root=repo_root, git_common_dir=common_dir, branch=branch)
 
     head_sha: str | None = None
-    head_res = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"])
+    head_res = run(repo_root, "rev-parse", "--verify", "HEAD")
     if head_res is not None and head_res.returncode == 0 and head_res.stdout.strip():
         head_sha = head_res.stdout.strip()
 
-    branch: str | None = None
-    is_detached = False
-    sym = _run_git(repo_root, ["symbolic-ref", "--short", "HEAD"])
-    if sym is not None and sym.returncode == 0 and sym.stdout.strip():
-        branch = sym.stdout.strip()
-    elif head_sha is not None:
-        is_detached = True
+    is_detached = branch is None and head_sha is not None and sym is not None and sym.returncode == 1
+    if is_detached and head_sha is not None:
         branch = f"detached@{head_sha[:10]}"
 
     dirty_count = 0
-    status_res = _run_git(repo_root, ["status", "--porcelain"])
-    if status_res is not None and status_res.returncode == 0:
-        dirty_count = sum(1 for line in status_res.stdout.splitlines() if line.strip())
+    if not identity_only:
+        status_res = run(repo_root, "status", "--porcelain")
+        if status_res is not None and status_res.returncode == 0:
+            dirty_count = sum(1 for line in status_res.stdout.splitlines() if line.strip())
 
     return GitState(
         available=True,
@@ -121,6 +137,7 @@ def inspect_git(workspace: Path) -> GitState:
         head_sha=head_sha,
         dirty_count=dirty_count,
         is_detached=is_detached,
+        identity_uncertain=branch is None,
     )
 
 

@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from statelore.errors import SecurityError, StoreError, UsageError
-from statelore.paths import get_config_dir
+from statelore.git_info import GitState, inspect_git
+from statelore.paths import canonical_project_id, compute_checkout_id, default_user_store_dir, find_project_marker_root, get_config_dir
 from statelore.safe_fs import atomic_write_text, is_reparse_or_symlink, store_lock
 from statelore.trust import path_is_inside
 
@@ -222,26 +223,31 @@ def attach_operational_notice(result: Any, workspace: Path) -> None:
 
 
 def _recover(app: str, payload: dict[str, Any]) -> str:
-    project_root = _project_root(payload)
-    if project_root is None:
+    scope = _project_scope(payload)
+    if scope is None:
         return _idle(app, "recover")
+    project_root, git = scope
     source = payload.get("source")
     recompacted = isinstance(source, str) and source in {"compact", "clear"}
     prompt = _prompt(payload)
     named_session = _named_session(payload)
+    config = get_config_dir()
+    if path_is_inside(config, project_root):
+        return _idle(app, "recover")
+    checkout = compute_checkout_id(project_root)
+    if not _store_has_memory(project_root, git) and not read_operational_notice(config, checkout):
+        return _idle(app, "recover")
 
     def edit(state: dict[str, Any]) -> str | None:
         entry = _session(state, payload, project_root)
-        if recompacted:
+        if recompacted or entry.get("branch") != git.branch:
             entry["brief"] = False
+            entry["branch"] = git.branch
         if _starts_work(prompt):
             _note_new_work(entry)
         if entry.get("brief"):
             return None
         if prompt is not None and not _starts_work(prompt):
-            return None
-        if not _store_has_memory(project_root):
-            entry["brief"] = True
             return None
         entry["brief"] = True
         return named_session or ""
@@ -306,41 +312,28 @@ def _remember_prompt(payload: dict[str, Any]) -> None:
     _update_state(edit)
 
 
-def _store_has_memory(project_root: Path) -> bool:
-    from statelore.brief import build_brief
-    from statelore.git_info import inspect_git
-    from statelore.paths import resolve_project_store_dir
-    from statelore.store import MemoryStore
+def _store_has_memory(project_root: Path, git_state: GitState) -> bool:
     from statelore.trust import select_store_dir
 
-    git_state = inspect_git(project_root)
-    project_id, user_store, _cfg = resolve_project_store_dir(
-        project_root, git_common_dir=git_state.git_common_dir
-    )
+    project_id = canonical_project_id(project_root, git_state.git_common_dir)
     choice = select_store_dir(
         project_id,
-        user_store=user_store,
+        user_store=default_user_store_dir(project_id),
         requested=None,
         project_root=project_root,
     )
-    store = MemoryStore(choice.path, project_id)
-    result = build_brief(
-        store,
-        project_root,
-        git_state=git_state,
-    )
-    result.store_notice = choice.notice
-    result.store_origin = choice.origin
-    attach_operational_notice(result, project_root)
-    useful = bool(
-        result.matched_handoff
-        or result.candidate_handoffs
-        or result.active_records
-        or result.withheld
-        or result.conflicts
-        or result.operational_notice
-    )
-    return useful
+    if choice.notice:
+        return True
+    for directory in (choice.path / "records", choice.path / "handoffs"):
+        if is_reparse_or_symlink(directory):
+            return True
+        try:
+            with os.scandir(directory) as entries:
+                if any(entry.name.endswith(".md") for entry in entries):
+                    return True
+        except FileNotFoundError:
+            continue
+    return False
 
 
 def _recovery_payload(app: str, payload: dict[str, Any], session_id: str | None) -> str:
@@ -385,24 +378,30 @@ def _event_matches(event: str, payload: dict[str, Any]) -> bool:
 
 
 def _workspace(payload: dict[str, Any]) -> Path | None:
-    raw_values: list[str] = []
-    cwd = payload.get("cwd")
-    if isinstance(cwd, str):
-        raw_values.append(cwd)
+    def directory(value: object) -> Path | None:
+        if not isinstance(value, str) or not value or len(value) > 4096 or any(char in value for char in "\r\n\x00"):
+            return None
+        candidate = Path(value)
+        if not candidate.is_absolute():
+            return None
+        resolved = candidate.resolve()
+        return resolved if resolved.is_dir() else None
+
+    roots: set[Path] = set()
     for key in ("workspace_roots", "workspacePaths"):
         values = payload.get(key)
         if isinstance(values, list):
-            raw_values.extend(item for item in values[:4] if isinstance(item, str))
-    for raw in raw_values:
-        if not raw or len(raw) > 4096 or "\n" in raw or "\r" in raw:
-            continue
-        try:
-            resolved = Path(raw).expanduser().resolve()
-        except OSError:
-            continue
-        if resolved.is_dir():
-            return resolved
-    return None
+            if len(values) > 16:
+                return None
+            for value in values:
+                root = directory(value)
+                if root is None:
+                    return None
+                roots.add(root)
+    if payload.get("cwd") is not None:
+        cwd = directory(payload["cwd"])
+        return cwd if cwd is not None and (not roots or any(cwd.is_relative_to(root) for root in roots)) else None
+    return next(iter(roots)) if len(roots) == 1 else None
 
 
 def _prompt(payload: dict[str, Any]) -> str | None:
@@ -414,15 +413,18 @@ def _prompt(payload: dict[str, Any]) -> str | None:
 
 
 def _project_root(payload: dict[str, Any]) -> Path | None:
-    """Resolve the checkout root so a nested directory uses the same memory as the repository."""
+    scope = _project_scope(payload)
+    return scope[0] if scope else None
+
+
+def _project_scope(payload: dict[str, Any]) -> tuple[Path, GitState] | None:
     workspace = _workspace(payload)
     if workspace is None:
         return None
-    from statelore.git_info import inspect_git
-    from statelore.paths import find_project_marker_root
-
-    git_state = inspect_git(workspace)
-    return git_state.repo_root or find_project_marker_root(workspace) or workspace
+    git_state = inspect_git(workspace, identity_only=True, timeout=0.75)
+    if git_state.identity_uncertain:
+        return None
+    return (git_state.repo_root or find_project_marker_root(workspace) or workspace, git_state)
 
 
 def _named_session(payload: dict[str, Any]) -> str | None:
@@ -594,9 +596,12 @@ def _read_state(config_dir: Path) -> dict[str, Any]:
 def _update_state(editor: Any) -> Any:
     config = get_config_dir()
     path = _state_path(config)
-    with store_lock(config):
+    with store_lock(config, timeout_seconds=0.15):
         state = _read_state(config)
+        before = json.dumps(state, sort_keys=True)
         result = editor(state)
+        if json.dumps(state, sort_keys=True) == before:
+            return result
         if is_reparse_or_symlink(path.parent) or (path.exists() and is_reparse_or_symlink(path)):
             raise SecurityError("Refusing to write lifecycle state through a link.")
         atomic_write_text(config, path, json.dumps(state, indent=2, sort_keys=True) + "\n")
@@ -607,7 +612,7 @@ def _remember_error() -> None:
     try:
         config = get_config_dir()
         path = config / "lifecycle" / "last-error.txt"
-        with store_lock(config):
+        with store_lock(config, timeout_seconds=0.15):
             atomic_write_text(config, path, "lifecycle hook failed\n")
     except (OSError, SecurityError, StoreError, UsageError):
         return

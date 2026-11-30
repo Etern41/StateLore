@@ -23,28 +23,14 @@ from statelore.brief import (
     format_brief_text,
     withheld_record_rules,
 )
-from statelore.check import format_check_text, run_check
+from statelore.entrypoint import configure_hook_parser, run_hook
 from statelore.errors import ConflictError, StateLoreError, UsageError
 from statelore.git_info import GitState, inspect_git
-from statelore.installer import (
-    apply_plan,
-    apply_uninstall,
-    detect_environment,
-    doctor_report,
-    load_pending_plan,
-    manifest_path_for,
-    parse_targets,
-    pending_plan_path,
-    plan_install,
-    plan_uninstall,
-    rollback_install,
-    save_pending_plan,
-)
-from statelore.lifecycle import attach_operational_notice, disable_lifecycle, handle_hook, record_checkpoint
+from statelore.lifecycle import attach_operational_notice, disable_lifecycle, record_checkpoint
 from statelore.model import Confidence, HandoffStatus, RecordKind
-from statelore.outline import format_outline_text, outline_file
 from statelore.paths import (
     PROJECT_LOCAL_STORE_DIR,
+    ProjectConfig,
     compute_checkout_id,
     find_project_marker_root,
     get_config_dir,
@@ -52,7 +38,6 @@ from statelore.paths import (
     resolve_project_store_dir,
     validate_safe_slug,
 )
-from statelore.runner import format_run_text, run_bounded_command
 from statelore.safe_fs import is_reparse_or_symlink, safe_read_text, safe_unlink
 from statelore.security import neutralize_rendered, wrap_untrusted_memory
 from statelore.store import MemoryStore
@@ -73,6 +58,7 @@ class AppContext:
     project_root: Path
     store: MemoryStore
     git: GitState
+    config: ProjectConfig
     store_notice: str | None = None
     store_origin: str = "user"
 
@@ -232,10 +218,8 @@ def _build_parser() -> argparse.ArgumentParser:
     life_off.set_defaults(func=cmd_lifecycle_disable)
 
     hook_p = sub.add_parser("hook", help="Lifecycle adapter. Agents install this; it is not a memory command.")
-    hook_p.add_argument("--app", required=True, choices=("codex", "cursor", "claude", "antigravity"))
-    hook_p.add_argument("--event", required=True, choices=("recover", "stop", "end", "mark"))
-    hook_p.add_argument("--integration-id", default="", help="Identifies StateLore's own hook command. It does not grant access.")
-    hook_p.set_defaults(func=cmd_hook)
+    configure_hook_parser(hook_p)
+    hook_p.set_defaults(func=run_hook)
     return parser
 
 
@@ -262,12 +246,14 @@ def confirm_owner(prompt: str) -> bool:
     return answer.strip().lower() in {"y", "yes"}
 
 
-def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState, str, Path, Any]:
+def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState, str, Path, ProjectConfig]:
     """Resolve the checkout and its user store without opening memory."""
     workspace = Path(args.workspace).expanduser().resolve()
     if not workspace.exists() or not workspace.is_dir():
         raise UsageError(f"Workspace is not a directory: {workspace}")
-    git_state = inspect_git(workspace)
+    git_state = inspect_git(workspace, identity_only=args.command not in {"brief", "note", "handoff", "check"})
+    if git_state.identity_uncertain:
+        raise UsageError("Git workspace identity is unavailable. Check Git and retry from the intended workspace.")
     project_root = git_state.repo_root or find_project_marker_root(workspace) or workspace
     project_id, user_store, cfg = resolve_project_store_dir(
         project_root,
@@ -277,7 +263,7 @@ def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState,
 
 
 def _context(args: argparse.Namespace, *, local: bool = False, write: bool = False) -> AppContext:
-    workspace, project_root, git_state, project_id, user_store, _cfg = _workspace_identity(args)
+    workspace, project_root, git_state, project_id, user_store, cfg = _workspace_identity(args)
     if args.store and local:
         raise UsageError("Use either --store or --local, not both.")
     explicit_id = validate_safe_slug(args.project_id, field_name="project_id") if args.project_id else None
@@ -314,7 +300,7 @@ def _context(args: argparse.Namespace, *, local: bool = False, write: bool = Fal
     # The id is the checkout id, never an id supplied by the caller or written in a store.
     store = MemoryStore(choice.path, project_id)
     args.store_notice = notice
-    return AppContext(workspace, project_root, store, git_state, notice, choice.origin)
+    return AppContext(workspace, project_root, store, git_state, cfg, notice, choice.origin)
 
 
 def _emit(args: argparse.Namespace, text: str, payload: dict[str, Any]) -> None:
@@ -442,11 +428,8 @@ def cmd_brief(args: argparse.Namespace) -> int:
     if args.max_chars is not None:
         budget = args.max_chars
     else:
-        _pid, _store, cfg = resolve_project_store_dir(
-            ctx.project_root, git_common_dir=ctx.git.git_common_dir
-        )
         # Project config may tighten the budget. It cannot raise it: the file is untrusted.
-        configured = cfg.default_budget_chars
+        configured = ctx.config.default_budget_chars
         budget = DEFAULT_BUDGET_CHARS if configured is None else min(DEFAULT_BUDGET_CHARS, configured)
     result = build_brief(
         ctx.store,
@@ -593,6 +576,8 @@ def cmd_get(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
+    from statelore.check import format_check_text, run_check
+
     ctx = _context(args)
     report = run_check(ctx.store, ctx.project_root, git_state=ctx.git)
     _emit(args, format_check_text(report), report.to_dict())
@@ -630,6 +615,8 @@ def cmd_export(args: argparse.Namespace) -> int:
 
 
 def cmd_outline(args: argparse.Namespace) -> int:
+    from statelore.outline import format_outline_text, outline_file
+
     ctx = _context(args)
     result = outline_file(Path(args.file), max_items=args.max_items, root=ctx.project_root)
     payload = {
@@ -644,6 +631,8 @@ def cmd_outline(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    from statelore.runner import format_run_text, run_bounded_command
+
     ctx = _context(args)
     command = list(args.command)
     if command and command[0] == "--":
@@ -667,6 +656,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_detect(args: argparse.Namespace) -> int:
+    from statelore.installer import detect_environment
+
     ctx = _context(args)
     detected = detect_environment(ctx.project_root)
     lines = [
@@ -704,6 +695,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 
 def _apply_confirmed_plan(args: argparse.Namespace, plan: Any, cfg: Path) -> int:
+    from statelore.installer import apply_plan, pending_plan_path
+
     """Apply the plan object that was previewed, then remove only that saved file."""
     if plan.refused:
         details = "; ".join(f"{item.path.name}: {item.reason}" for item in plan.refused)
@@ -728,6 +721,8 @@ def _apply_command(args: argparse.Namespace, scope: str, plan_id: str) -> str:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
+    from statelore.installer import detect_environment, load_pending_plan, parse_targets, plan_install, save_pending_plan
+
     ctx = _context(args)
     detected = detect_environment(ctx.project_root)
     scope = args.scope
@@ -777,6 +772,8 @@ def cmd_install(args: argparse.Namespace) -> int:
 
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
+    from statelore.installer import apply_uninstall, manifest_path_for, plan_uninstall
+
     ctx = _context(args)
     manifest_file = manifest_path_for(
         args.scope,
@@ -795,6 +792,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
 
 def cmd_rollback(args: argparse.Namespace) -> int:
+    from statelore.installer import manifest_path_for, rollback_install
+
     if not args.yes:
         raise UsageError("Rollback restores files. Re-run with --yes after reviewing the install manifest.")
     ctx = _context(args)
@@ -809,6 +808,9 @@ def cmd_rollback(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    from statelore.check import run_check
+    from statelore.installer import doctor_report
+
     ctx = _context(args)
     store_ok: bool | None = None
     if ctx.store.exists():
@@ -847,13 +849,6 @@ def cmd_lifecycle_disable(args: argparse.Namespace) -> int:
     else:
         text = "No StateLore lifecycle hooks were installed. Memory was not changed."
     _emit(args, text, {"removed": changed})
-    return 0
-
-
-def cmd_hook(args: argparse.Namespace) -> int:
-    """Read one hook payload and write one JSON result. Exit 0 even when there is nothing to add."""
-    raw = sys.stdin.read(256 * 1024 + 1)
-    sys.stdout.write(handle_hook(args.app, args.event, raw))
     return 0
 
 

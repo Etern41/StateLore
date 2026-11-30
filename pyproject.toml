@@ -51,7 +51,7 @@ dev = [
 ]
 
 [project.scripts]
-statelore = "statelore.cli:main"
+statelore = "statelore.entrypoint:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

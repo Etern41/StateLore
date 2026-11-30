@@ -154,9 +154,29 @@ def test_empty_project_and_disabled_hook_add_nothing(tmp_path: Path, monkeypatch
     _home(tmp_path, monkeypatch)
     project = _project(tmp_path)
     assert json.loads(handle_hook("cursor", "recover", _payload(project, "empty", hook_event_name="sessionStart"))) == {}
+
+
+def test_empty_hook_keeps_no_state_and_can_report_late_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    event = _payload(project, "late", hook_event_name="SessionStart", source="startup")
+    assert json.loads(handle_hook("codex", "recover", event)) == {}
+    assert not (tmp_path / "home").exists()
     monkeypatch.setenv("STATELORE_DISABLE_HOOKS", "1")
     _note(project)
-    assert json.loads(handle_hook("cursor", "recover", _payload(project, "empty", hook_event_name="sessionStart"))) == {}
+    assert json.loads(handle_hook("codex", "recover", event)) == {}
+    monkeypatch.delenv("STATELORE_DISABLE_HOOKS")
+    assert "statelore brief" in handle_hook("codex", "recover", event)
+
+
+def test_multiroot_event_without_cwd_does_not_choose_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    _note(project)
+    event = _payload(project, "multi", hook_event_name="SessionStart", cwd=None, workspace_roots=[str(project), str(other)])
+    assert json.loads(handle_hook("codex", "recover", event)) == {}
 
 
 def test_hook_merge_keeps_foreign_commands_and_uninstall_removes_only_ours(tmp_path: Path) -> None:
