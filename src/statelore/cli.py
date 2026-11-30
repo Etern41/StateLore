@@ -26,7 +26,7 @@ from statelore.brief import (
 from statelore.entrypoint import configure_hook_parser, run_hook
 from statelore.errors import ConflictError, StateLoreError, UsageError
 from statelore.git_info import GitState, inspect_git
-from statelore.lifecycle import attach_operational_notice, disable_lifecycle, record_checkpoint
+from statelore.lifecycle import attach_operational_notice, begin_checkpoint, disable_lifecycle, record_checkpoint
 from statelore.model import Confidence, HandoffStatus, RecordKind
 from statelore.paths import (
     PROJECT_LOCAL_STORE_DIR,
@@ -454,6 +454,7 @@ def cmd_brief(args: argparse.Namespace) -> int:
 
 def cmd_note(args: argparse.Namespace) -> int:
     ctx = _context(args, write=True)
+    checkpoint = begin_checkpoint(ctx.project_root, ctx.git.branch)
     body = args.body
     if args.body_file:
         body = _read_body_file(args.body_file, ctx.project_root)
@@ -477,7 +478,7 @@ def cmd_note(args: argparse.Namespace) -> int:
         force_supersede=args.force_supersede,
     )
     if record.written:
-        record_checkpoint(compute_checkout_id(ctx.project_root), kind="note")
+        record_checkpoint(checkpoint, kind="note")
     outcome = "Saved" if record.written else "Unchanged"
     _emit(args, f"{outcome} record {record.id} ({record.kind.value}, {record.confidence.value}).", record.to_dict())
     return 0
@@ -485,6 +486,7 @@ def cmd_note(args: argparse.Namespace) -> int:
 
 def cmd_handoff(args: argparse.Namespace) -> int:
     ctx = _context(args, write=True)
+    checkpoint = begin_checkpoint(ctx.project_root, ctx.git.branch)
     handoff = ctx.store.add_handoff(
         task=args.task,
         summary=args.summary,
@@ -505,7 +507,7 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         allow_sensitive=args.allow_sensitive,
     )
     if handoff.written:
-        record_checkpoint(compute_checkout_id(ctx.project_root), kind="handoff")
+        record_checkpoint(checkpoint, kind="handoff", completed=handoff.status == HandoffStatus.COMPLETED)
     outcome = "Saved" if handoff.written else "Unchanged"
     _emit(args, f"{outcome} handoff {handoff.id} for task {handoff.task} ({handoff.status.value}).", handoff.to_dict())
     return 0

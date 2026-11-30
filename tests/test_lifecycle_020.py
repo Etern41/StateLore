@@ -12,9 +12,9 @@ import pytest
 
 from statelore.cli import main
 from statelore.installer import apply_plan, apply_uninstall, plan_install, plan_uninstall
-from statelore.lifecycle import handle_hook, merge_hook_config, strip_hook_config
+from statelore.lifecycle import begin_checkpoint, handle_hook, merge_hook_config, read_operational_notice, record_checkpoint, strip_hook_config
 from statelore.model import Confidence, HandoffStatus, RecordKind
-from statelore.paths import canonical_project_id
+from statelore.paths import canonical_project_id, compute_checkout_id, get_config_dir
 from statelore.store import MemoryStore
 
 
@@ -23,6 +23,9 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("STATELORE_STORE", raising=False)
     monkeypatch.delenv("STATELORE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("STATELORE_DISABLE_HOOKS", raising=False)
+    monkeypatch.delenv("STATELORE_APP", raising=False)
+    monkeypatch.delenv("STATELORE_SESSION", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
 
 
 def _project(tmp_path: Path) -> Path:
@@ -90,39 +93,36 @@ def test_compaction_reinjects_and_a_trivial_prompt_does_not(tmp_path: Path, monk
     assert "statelore brief" in again["hookSpecificOutput"]["additionalContext"]
 
 
-def test_stop_followup_happens_once_and_skip_abort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_normal_stop_does_not_request_another_turn_or_leave_a_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _home(tmp_path, monkeypatch)
     project = _project(tmp_path)
     _note(project)
-    long_prompt = "Record the storage decision after the implementation milestone is checked."
-    marked = _payload(project, "session-c", hook_event_name="beforeSubmitPrompt", prompt=long_prompt)
-    assert json.loads(handle_hook("cursor", "mark", marked)) == {"continue": True}
-    stop = _payload(project, "session-c", hook_event_name="stop", status="completed", loop_count=0)
-    first = json.loads(handle_hook("cursor", "stop", stop))
-    assert "statelore handoff" in first["followup_message"]
-    assert "ASSISTANT" not in first["followup_message"]
-    second = json.loads(handle_hook("cursor", "stop", stop))
-    assert "followup_message" not in second
-    later = "continue"
-    handle_hook("cursor", "mark", _payload(project, "session-c", hook_event_name="beforeSubmitPrompt", prompt=later))
-    third = json.loads(handle_hook("cursor", "stop", stop))
-    assert "followup_message" in third
-    aborted = _payload(project, "session-d", hook_event_name="stop", status="aborted", loop_count=0)
-    handle_hook("cursor", "mark", _payload(project, "session-d", hook_event_name="beforeSubmitPrompt", prompt=long_prompt))
-    assert "followup_message" not in json.loads(handle_hook("cursor", "stop", aborted))
+    submit = _payload(project, "one", hook_event_name="UserPromptSubmit", turn_id="turn-1", prompt="Implement a durable change.")
+    assert "statelore brief" in handle_hook("codex", "recover", submit)
+    stop = _payload(project, "one", hook_event_name="Stop", turn_id="turn-1")
+    assert json.loads(handle_hook("codex", "stop", stop)) == {}
+    handle_hook("codex", "stop", stop)
+    handle_hook("codex", "end", _payload(project, "one", hook_event_name="SessionEnd"))
+    assert read_operational_notice(get_config_dir(), compute_checkout_id(project)) is None
 
 
-def test_parallel_sessions_do_not_share_a_followup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_delayed_stop_and_duplicate_submit_do_not_reopen_or_close_the_wrong_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _home(tmp_path, monkeypatch)
     project = _project(tmp_path)
     _note(project)
-    prompt = "Investigate the failed cache approach and keep the negative result."
-    for session in ("left", "right"):
-        handle_hook("cursor", "mark", _payload(project, session, hook_event_name="beforeSubmitPrompt", prompt=prompt))
-    left = json.loads(handle_hook("cursor", "stop", _payload(project, "left", hook_event_name="stop", status="completed")))
-    right = json.loads(handle_hook("cursor", "stop", _payload(project, "right", hook_event_name="stop", status="completed")))
-    assert "followup_message" in left
-    assert "followup_message" in right
+
+    def event(name: str, turn: str) -> str:
+        return _payload(project, "one", hook_event_name=name, turn_id=turn)
+
+    handle_hook("codex", "recover", event("UserPromptSubmit", "turn-1"))
+    handle_hook("codex", "stop", event("Stop", "turn-1"))
+    handle_hook("codex", "recover", event("UserPromptSubmit", "turn-2"))
+    handle_hook("codex", "recover", event("UserPromptSubmit", "turn-1"))
+    handle_hook("codex", "stop", event("Stop", "turn-1"))
+    handle_hook("codex", "interrupt", event("Interrupt", "turn-2"))
+    assert read_operational_notice(get_config_dir(), compute_checkout_id(project))
 
 
 def test_session_end_records_a_gap_until_a_checkpoint_exists(
@@ -137,9 +137,11 @@ def test_session_end_records_a_gap_until_a_checkpoint_exists(
     handle_hook("claude", "end", _payload(project, "session-e", hook_event_name="SessionEnd"))
     assert main(["--workspace", str(project), "brief"]) == 0
     shown = capsys.readouterr().out
-    assert "without a saved note or handoff" in shown
+    assert "without a confirmed handoff" in shown
     assert "BEGIN UNTRUSTED MEMORY DATA" in shown
-    assert shown.index("without a saved note or handoff") < shown.index("BEGIN UNTRUSTED MEMORY DATA")
+    assert shown.index("without a confirmed handoff") < shown.index("BEGIN UNTRUSTED MEMORY DATA")
+    monkeypatch.setenv("STATELORE_APP", "claude")
+    monkeypatch.setenv("STATELORE_SESSION", "session-e")
     assert main([
         "--workspace", str(project), "handoff", "--task", "storage",
         "--summary", "Markdown notes stayed outside the repository.",
@@ -147,7 +149,7 @@ def test_session_end_records_a_gap_until_a_checkpoint_exists(
     ]) == 0
     capsys.readouterr()
     assert main(["--workspace", str(project), "brief"]) == 0
-    assert "without a saved note or handoff" not in capsys.readouterr().out
+    assert "without a confirmed handoff" not in capsys.readouterr().out
 
 
 def test_empty_project_and_disabled_hook_add_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -337,6 +339,7 @@ def test_one_session_save_does_not_clear_another(
         handle_hook("cursor", "mark", _payload(project, session, hook_event_name="beforeSubmitPrompt", prompt=prompt))
         handle_hook("cursor", "end", _payload(project, session, hook_event_name="sessionEnd"))
     capsys.readouterr()
+    monkeypatch.setenv("STATELORE_APP", "cursor")
     monkeypatch.setenv("STATELORE_SESSION", "alpha")
     assert main([
         "--workspace", str(project), "note", "--kind", "fact", "--title", "alpha only",
@@ -344,7 +347,7 @@ def test_one_session_save_does_not_clear_another(
     ]) == 0
     capsys.readouterr()
     assert main(["--workspace", str(project), "brief"]) == 0
-    assert "without a saved note or handoff" in capsys.readouterr().out
+    assert "without a confirmed handoff" in capsys.readouterr().out
 
 
 def test_new_work_clears_an_earlier_save(
@@ -356,6 +359,7 @@ def test_new_work_clears_an_earlier_save(
     prompt = "Implement the storage note and record what remains."
     handle_hook("cursor", "mark", _payload(project, "session-save", hook_event_name="beforeSubmitPrompt", prompt=prompt))
     handle_hook("cursor", "stop", _payload(project, "session-save", hook_event_name="stop", status="completed"))
+    monkeypatch.setenv("STATELORE_APP", "cursor")
     monkeypatch.setenv("STATELORE_SESSION", "session-save")
     assert main([
         "--workspace", str(project), "note", "--kind", "fact", "--title", "partial note",
@@ -368,7 +372,32 @@ def test_new_work_clears_an_earlier_save(
     handle_hook("cursor", "end", _payload(project, "session-save", hook_event_name="sessionEnd"))
     capsys.readouterr()
     assert main(["--workspace", str(project), "brief"]) == 0
-    assert "without a saved note or handoff" in capsys.readouterr().out
+    assert "without a confirmed handoff" in capsys.readouterr().out
+
+
+def test_checkpoint_token_cannot_clear_a_new_generation_or_another_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _home(tmp_path, monkeypatch)
+    project = _project(tmp_path)
+    _note(project)
+    checkout = compute_checkout_id(project)
+    for turn in ("old", "new"):
+        handle_hook("codex", "recover", _payload(project, "shared", hook_event_name="UserPromptSubmit", turn_id=turn))
+        if turn == "old":
+            monkeypatch.setenv("CODEX_THREAD_ID", "shared")
+            old = begin_checkpoint(project, None)
+            assert old is not None
+    handle_hook("cursor", "mark", _payload(project, "shared", hook_event_name="beforeSubmitPrompt"))
+    handle_hook("codex", "interrupt", _payload(project, "shared", hook_event_name="Interrupt", turn_id="new"))
+    record_checkpoint(old, kind="handoff")
+    monkeypatch.setenv("STATELORE_APP", "cursor")
+    monkeypatch.setenv("STATELORE_SESSION", "shared")
+    record_checkpoint(begin_checkpoint(project, None), kind="handoff")
+    assert read_operational_notice(get_config_dir(), checkout)
+    monkeypatch.delenv("STATELORE_APP")
+    record_checkpoint(begin_checkpoint(project, None), kind="note")
+    assert read_operational_notice(get_config_dir(), checkout)
+    record_checkpoint(begin_checkpoint(project, None), kind="handoff")
+    assert read_operational_notice(get_config_dir(), checkout) is None
 
 
 def test_antigravity_does_not_receive_hooks(tmp_path: Path) -> None:

@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 def configure_hook_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--app", required=True, choices=("codex", "cursor", "claude", "antigravity"))
-    parser.add_argument("--event", required=True, choices=("recover", "stop", "end", "mark"))
+    parser.add_argument("--event", required=True, choices=("recover", "stop", "end", "mark", "invalidate", "interrupt"))
     parser.add_argument("--integration-id", default="", help="Identifies StateLore's hook command. It does not grant access.")
 
 
