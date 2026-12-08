@@ -2,7 +2,7 @@
 
 ## Actual preview status
 
-The 0.3.0rc8 preview is a separate [GitHub pre-release](https://github.com/Etern41/StateLore/releases/tag/v0.3.0rc8). PyPI and the latest stable GitHub release remain at version 0.2.0. [PyPI package](https://pypi.org/project/statelore/)
+The 0.3.0rc9 preview is a separate [GitHub pre-release](https://github.com/Etern41/StateLore/releases/tag/v0.3.0rc9). PyPI and the latest stable GitHub release remain at version 0.2.0. [PyPI package](https://pypi.org/project/statelore/)
 
 Automatic recovery in a fresh session was verified for a planned pause in WSL with Codex CLI 0.169.0. Recovery after a forced process kill is outside the preview's support scope. [IDE compatibility](ide-compatibility.md)
 

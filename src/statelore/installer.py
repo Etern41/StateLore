@@ -303,9 +303,10 @@ def _plan_owned_file(
     if current is None:
         return PlannedChange(path, kind, "refuse", "Could not read the existing file.", None, None)
     current_hash = sha256_text(current)
+    if recorded is None and preserve_unmanaged_match and current.replace("\r\n", "\n") == content.replace("\r\n", "\n"):
+        # Git may check out a repository-owned skill as CRLF. Keep its exact bytes and do not claim it.
+        return PlannedChange(path, kind, "skip", "Matching repository file stays unmanaged.", None, current_hash, "external")
     if current_hash == new_hash:
-        if recorded is None and preserve_unmanaged_match:
-            return PlannedChange(path, kind, "skip", "Matching repository file stays unmanaged.", None, current_hash, "external")
         kept = recorded.get("action") if recorded else "create"
         return PlannedChange(path, kind, "skip", "Already matches this version.", None, current_hash, str(kept))
     recorded_hash = recorded.get("sha256") if recorded else None
@@ -566,8 +567,9 @@ def _snapshot_hash(allowed: Path, path: Path) -> str | None:
 
 
 def _require_plan_snapshot(allowed: Path, change: PlannedChange) -> None:
-    """Refuse to write when the destination no longer matches the previewed bytes."""
-    if change.action in {"skip", "refuse"} or change.content is None:
+    """Refuse to apply when a write or an external match no longer fits the preview."""
+    external_match = change.action == "skip" and change.recorded_action == "external"
+    if not external_match and (change.action in {"skip", "refuse"} or change.content is None):
         return
     ensure_within_root(allowed, change.path, allow_missing=True)
     current = _snapshot_hash(allowed, change.path)

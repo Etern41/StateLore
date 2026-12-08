@@ -3,7 +3,7 @@
 Use the candidate wheel from the private bundle. Python 3.11+ and Git are required for this demo. You don't need an agent, an API key, or project-level configuration.
 
 ```console
-pipx install ./statelore-0.3.0rc8-py3-none-any.whl
+pipx install ./statelore-0.3.0rc9-py3-none-any.whl
 statelore --version
 ```
 

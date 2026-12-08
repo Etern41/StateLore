@@ -4,7 +4,7 @@ description: Save an unfinished named task before a planned stop or session chan
 license: Apache-2.0
 compatibility: Requires the statelore CLI and Python 3.11+. Works offline. Git is optional.
 metadata:
-  version: "0.3.0rc8"
+  version: "0.3.0rc9"
 ---
 
 # StateLore

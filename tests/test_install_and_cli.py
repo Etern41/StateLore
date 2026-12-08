@@ -641,13 +641,14 @@ def test_portable_cannot_mix_targets_or_replace_managed_layout(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("undo", ["uninstall", "rollback"])
-def test_portable_does_not_claim_an_existing_identical_skill_file(tmp_path: Path, undo: str) -> None:
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_portable_does_not_claim_an_existing_identical_skill_file(tmp_path: Path, undo: str, newline: str) -> None:
     project = tmp_path / "repo"
     skill = project / ".agents" / "skills" / "statelore"
     skill.mkdir(parents=True)
     bundled = load_bundled_skill_files()
     shared = skill / "SKILL.md"
-    shared.write_text(bundled["SKILL.md"], encoding="utf-8")
+    shared.write_bytes(bundled["SKILL.md"].replace("\n", newline).encode("utf-8"))
     initial_bytes = shared.read_bytes()
     config = tmp_path / "state"
     options = dict(scope="project", workspace=project, targets=["portable"], config_dir=config)
@@ -662,3 +663,21 @@ def test_portable_does_not_claim_an_existing_identical_skill_file(tmp_path: Path
         rollback_install(plan.manifest_path, config_dir=config)
     assert shared.read_bytes() == initial_bytes
     assert all(not Path(path).exists() for path in owned_paths)
+
+
+def test_portable_external_newlines_do_not_relax_preview_or_content_safety(tmp_path: Path) -> None:
+    project = tmp_path / "repo"
+    skill = project / ".agents" / "skills" / "statelore"
+    skill.mkdir(parents=True)
+    shared = skill / "SKILL.md"
+    content = load_bundled_skill_files()["SKILL.md"]
+    shared.write_bytes(content.replace("\n", "\r\n").encode())
+    config = tmp_path / "state"
+    options = dict(scope="project", workspace=project, targets=["portable"], config_dir=config)
+    plan = plan_install(**options)
+    assert not plan.refused
+    shared.write_bytes(content.encode())
+    with pytest.raises(ConflictError):
+        apply_plan(plan, config_dir=config)
+    shared.write_bytes((content + "\nCustom workflow.\n").replace("\n", "\r\n").encode())
+    assert plan_install(**options).refused

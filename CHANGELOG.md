@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0rc9 (GitHub preview)
+
+- Preserve matching repository-owned portable skill files on CRLF checkouts without changing exact-byte preview and managed-file safeguards.
+- Publish the scoped WSL Codex CLI preview with release documentation dogfooding evidence.
+
 ## 0.3.0rc8 (private pilot)
 
 - Describe natural-language planned pauses and fresh continuations in one on-demand skill without scheduling or ordinary-turn hooks.

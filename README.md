@@ -20,14 +20,14 @@ You stop mid-change with two unfinished tasks on the same branch. Tomorrow a new
 | :--- | :--- | :--- |
 | Record a task, evidence and next step. | Match the task, branch, revision and relevant local file state. | Return one historical handoff, or stay silent if it no longer fits. |
 
-**Status: 0.3.0rc8 preview.** Automatic handoff is qualified for planned pauses and fresh sessions in WSL with Codex CLI 0.169.0. Other hosts can use the standalone CLI; see [tested scopes](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified. PyPI stays at 0.2.0.
+**Status: 0.3.0rc9 preview.** Automatic handoff is qualified for planned pauses and fresh sessions in WSL with Codex CLI 0.169.0. Other hosts can use the standalone CLI; see [tested scopes](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified. PyPI stays at 0.2.0.
 
 ## Try it in two minutes
 
-Download the wheel from the [GitHub preview](https://github.com/Etern41/StateLore/releases/tag/v0.3.0rc8) and install it. You'll need Python 3.11+ and Git. The CLI has no third-party runtime dependencies. No agent setup is needed for this example.
+Download the wheel from the [GitHub preview](https://github.com/Etern41/StateLore/releases/tag/v0.3.0rc9) and install it. You'll need Python 3.11+ and Git. The CLI has no third-party runtime dependencies. No agent setup is needed for this example.
 
 ```console
-pipx install ./statelore-0.3.0rc8-py3-none-any.whl
+pipx install ./statelore-0.3.0rc9-py3-none-any.whl
 statelore --version
 ```
 
