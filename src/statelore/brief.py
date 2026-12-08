@@ -10,7 +10,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, cast
 
 from statelore.git_info import AncestorCheck, GitState, check_commit_ancestry, inspect_git
-from statelore.graph import ConflictNotice, analyze_records
+from statelore.graph import ConflictNotice, analyze_records, records_for_branch
 from statelore.model import (
     CONFIDENCE_RANK,
     Handoff,
@@ -88,6 +88,7 @@ class BriefResult:
     related_omitted: int = 0
     related_ids: set[str] = field(default_factory=set)
     dirty_known: bool = True
+    task_conflict: bool = False  # Internal resume gate; not part of the brief wire format.
 
     def conflicting_ids(self) -> set[str]:
         return {item_id for conflict in self.conflicts for item_id in conflict.record_ids}
@@ -325,10 +326,7 @@ def build_brief(
     snap = store.load_snapshot(include_archived=True)
     # Apply branch scope before resolving edges. Archive IDs keep valid links
     # addressable without contributing retired candidates to retrieval.
-    graph = analyze_records([
-        record for record in (*snap.records, *snap.archived_records)
-        if record.scope != "branch" or record.branch == gs.branch
-    ])
+    graph = analyze_records(records_for_branch((*snap.records, *snap.archived_records), gs.branch))
 
     ho_status, matched_ho, ho_anc, candidates = _select_handoff(
         snap.handoffs,
@@ -346,7 +344,7 @@ def build_brief(
             ho_status = "withheld"
 
     active = graph.active_records
-    related_targets: dict[str, str] = {}
+    related_targets: dict[str, tuple[str, ...]] = {}
     related_order: dict[str, int] = {}
     associated: set[str] = set()
     conflicts_for_task: set[str] = set()
@@ -363,16 +361,17 @@ def build_brief(
         task_paths = set(matched_ho.paths)
         task_topics = {matched_ho.task}
         for index, original in enumerate(related):
-            resolved_id = graph.superseded_by.get(original, original)
-            related_targets[original] = resolved_id
-            if resolved_id not in by_id:
-                continue
-            related_order.setdefault(resolved_id, len(related) - index)
-            if dependency_visible(resolved_id):
-                linked = by_id[resolved_id]
-                task_paths.update(linked.paths)
-                if linked.topic:
-                    task_topics.add(linked.topic)
+            resolved = graph.competing_replacements.get(original, (graph.superseded_by.get(original, original),))
+            related_targets[original] = resolved
+            for resolved_id in resolved:
+                if resolved_id not in by_id:
+                    continue
+                related_order.setdefault(resolved_id, len(related) - index)
+                if dependency_visible(resolved_id):
+                    linked = by_id[resolved_id]
+                    task_paths.update(linked.paths)
+                    if linked.topic:
+                        task_topics.add(linked.topic)
         associated = {
             record.id for record in active
             if record.id in related_order or record.topic in task_topics or task_paths.intersection(record.paths)
@@ -509,10 +508,11 @@ def build_brief(
         budget_chars=max(500, max_chars),
         withheld=withheld,
         withheld_count=len(withheld) + max(0, hidden_count - 1),
-        related_unavailable=sum(target not in eligible_related for target in related_targets.values()),
+        related_unavailable=sum(any(target not in eligible_related for target in targets) for targets in related_targets.values()),
         related_omitted=len(eligible_related - {record.id for record in visible}),
         related_ids=eligible_related,
         dirty_known=gs.dirty_known,
+        task_conflict=bool(conflicts_for_task),
     )
 
 

@@ -87,6 +87,21 @@ The brief budget counts rendered Unicode characters, including JSON formatting a
 
 `brief --task <slug> --query <terms>` keeps the matching task's links alongside targeted recall. Applicable replacements can carry the task into a newer revision of its knowledge. Conflict groups and related topics and paths are evaluated on each fresh snapshot. `related_unavailable` counts invalid or withheld links. `related_omitted` counts available linked records excluded by output limits. A branch record can override a project record within its branch while preserving the original for other branches.
 
+## Continuation receipt
+
+```console
+statelore --format json resume-check --task write-guide
+```
+
+| Status | Meaning |
+| --- | --- |
+| `context_found` | One open handoff matches the workspace, with no blocker in this bounded check. |
+| `review_required` | Check the listed cause before relying on prior evidence: changes, unknown state, an applicable conflict, or incomplete evidence. |
+| `not_ready` | The store or selection is incomplete, blocked, ambiguous, stale, withheld, or out of scope. |
+| `no_context` | There is no open matching handoff. This does not start or reopen work. |
+
+Read the JSON status, not the process exit code. Exit 0 means the check returned a receipt. The receipt contains no remembered next-step text and never approves work. It checks observed state, not whether old tests still pass, whether a human changed their mind outside this record, or whether an external action already happened. Use the live artifact or an independent receipt for those questions. Search and brief both use the current branch; use `get` with an explicit ID for historical inspection.
+
 ## Outline and run
 
 ```bash

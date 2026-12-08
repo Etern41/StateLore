@@ -1,17 +1,17 @@
 # StateLore
 
-**Your knowledge. Any agent. Every session.**
+**Resume the task, not the chat.**
 
-**Install once. Keep working.**
+StateLore is a local checkpoint and continuation checker for people who change agent sessions. Save the task, restrictions and evidence once; StateLore returns the current, applicable handoff, or says why it needs review. No account, model call, or remote runtime is required by the CLI.
 
-A fresh agent session can lose why you chose an approach, which experiments failed, and what remains unfinished. StateLore keeps that knowledge in local Markdown. It compiles a bounded brief with the matching handoff, current linked knowledge, conflicts, and missing evidence.
+**Candidate status:** 0.3.0rc3 adds a machine-readable continuation receipt. It is not the package currently published on PyPI. The receipt is about recorded context, not permission to act. [Verification and product limits](docs/validation.md) · [Infographic](docs/statelore-resume-en.svg) · [По-русски](docs/statelore-resume-ru.svg)
 
 ## Install
 
 Python 3.11 or newer. The CLI has no third-party runtime dependencies and works offline.
 
 ```console
-pipx install statelore
+pipx install statelore  # published stable version; for rc3 use the candidate wheel
 statelore setup
 statelore setup --yes PLAN_ID
 ```
@@ -27,10 +27,11 @@ You can inspect or write memory directly from the CLI.
 ```console
 statelore note --kind decision --title "Keep validation offline" --evidence "Offline smoke check passed"
 statelore handoff --task validation --summary "The smoke check passed" --next-step "Document how to run the check"
+statelore resume-check --task validation   # 0.3.0rc3
 statelore brief --task validation --query "offline validation"
 ```
 
-The brief preserves the next step and checks linked knowledge for current replacements and conflicts. `statelore search "validation"` finds records outside a task. Briefs indicate branch and checkout mismatches, ambiguous handoffs, unavailable references, and omitted detail.
+The optional status check exits normally with a structured status; it never runs the next step or grants authority. A matching commit does not validate local edits or an old test result. The brief preserves the next step and checks linked knowledge for current replacements and conflicts. `statelore search "validation"` finds records outside a task. Briefs indicate branch and checkout mismatches, ambiguous handoffs, unavailable references, and omitted detail.
 
 ## Agent support
 

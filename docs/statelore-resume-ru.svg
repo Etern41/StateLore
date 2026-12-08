@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1440" viewBox="0 0 1080 1440" xml:lang="ru" role="img" aria-labelledby="title description">
+<title id="title">StateLore: как восстановить задачу в новой сессии и что подтверждено проверками</title><desc id="description">Четыре шага от локальной записи до следующей проверки. Пример: коммит совпал, но рабочие файлы изменены. В пилоте RC1 StateLore и ручной Markdown дали 11 из 12 успешных сценариев.</desc>
+<defs><linearGradient id="header" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#122D32"/><stop offset="1" stop-color="#091C22"/></linearGradient><pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#77B5A4" opacity=".14"/></pattern></defs>
+<rect x="0" y="0" width="1080" height="1440" rx="0" fill="#F5F4ED"/>
+<rect x="0" y="0" width="1080" height="394" rx="0" fill="url(#header)"/>
+<rect x="655" y="0" width="425" height="394" rx="0" fill="url(#grid)"/>
+<path d="M873 91h57v57h-57z M851 113h57v57h-57z M829 135h57v57h-57z" fill="#10262B" stroke="#82DAB8" stroke-width="2.5"/><path d="M843 158h28m-28 12h16" stroke="#82DAB8" stroke-width="2.5" stroke-linecap="round"/><path d="M931 119h44v116h-90v-43" fill="none" stroke="#82DAB8" stroke-opacity=".5" stroke-width="2" stroke-dasharray="5 6"/><circle cx="975" cy="235" r="6" fill="#82DAB8"/>
+<text x="64" y="68" fill="#8EE2C1" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="2">STATELORE</text>
+<text x="66" y="109" fill="#BCD0CB" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="1.3">ЛОКАЛЬНЫЙ КОНТЕКСТ ДЛЯ АГЕНТОВ</text>
+<text x="62" y="202" fill="#F6F6EE" font-family="DejaVu Sans, Arial, sans-serif" font-size="61" font-weight="700" letter-spacing="-1.7" id="headline-0">Продолжить задачу,</text>
+<text x="62" y="278" fill="#F6F6EE" font-family="DejaVu Sans, Arial, sans-serif" font-size="61" font-weight="700" letter-spacing="-1.7" id="headline-1">а не пересказывать чат.</text>
+<text x="65" y="332" fill="#DBEBE5" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="400" letter-spacing="0">StateLore собирает краткую сводку из локальных записей:</text>
+<text x="65" y="366" fill="#DBEBE5" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="400" letter-spacing="0">что решили, что ещё открыто и чему можно доверять.</text>
+<text x="64" y="451" fill="#376561" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="1.1">01 / КАК ЭТО РАБОТАЕТ</text>
+<rect x="64" y="476" width="468" height="133" rx="15" fill="#FFFFFF" stroke="#D6E1D9"/>
+<rect x="82" y="493" width="42" height="38" rx="9" fill="#DCEEE4"/>
+<text x="90" y="519" fill="#205348" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="0">01</text>
+<text x="134" y="520" fill="#123236" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700" letter-spacing="0">Сохранить след</text>
+<text x="134" y="558" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">Цель, решения, ограничения</text>
+<text x="134" y="586" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">и следующий шаг в Markdown.</text>
+<rect x="548" y="476" width="468" height="133" rx="15" fill="#FFFFFF" stroke="#D6E1D9"/>
+<rect x="566" y="493" width="42" height="38" rx="9" fill="#DCEEE4"/>
+<text x="574" y="519" fill="#205348" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="0">02</text>
+<text x="618" y="520" fill="#123236" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700" letter-spacing="0">Сверить контекст</text>
+<text x="618" y="558" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">Найти запись задачи и сверить</text>
+<text x="618" y="586" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">проект, ветку и рабочую копию.</text>
+<rect x="64" y="624" width="468" height="133" rx="15" fill="#FFFFFF" stroke="#D6E1D9"/>
+<rect x="82" y="641" width="42" height="38" rx="9" fill="#DCEEE4"/>
+<text x="90" y="667" fill="#205348" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="0">03</text>
+<text x="134" y="668" fill="#123236" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700" letter-spacing="0">Отметить пробелы</text>
+<text x="134" y="706" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">Показать конфликты, замены</text>
+<text x="134" y="734" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">решений и недостающие данные.</text>
+<rect x="548" y="624" width="468" height="133" rx="15" fill="#FFFFFF" stroke="#D6E1D9"/>
+<rect x="566" y="641" width="42" height="38" rx="9" fill="#DCEEE4"/>
+<text x="574" y="667" fill="#205348" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="0">04</text>
+<text x="618" y="668" fill="#123236" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700" letter-spacing="0">Выбрать следующий шаг</text>
+<text x="618" y="706" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">Передать шаг из записи или</text>
+<text x="618" y="734" fill="#345456" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="400" letter-spacing="0">указать, что нужна проверка.</text>
+<rect x="64" y="786" width="952" height="248" rx="18" fill="#173237"/>
+<path d="M66 813q0-25 23-25h35" fill="none" stroke="#83DAB8" stroke-width="4"/>
+<text x="91" y="830" fill="#8FE0BF" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="0.9">02 / ПРИМЕР • ЧТО МОЖЕТ ПОЙТИ НЕ ТАК</text>
+<text x="90" y="887" fill="#F5F6F0" font-family="DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.6">Коммит тот же. Файлы изменились.</text>
+<text x="92" y="927" fill="#D9E7E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="23" font-weight="400" letter-spacing="0">Старый тест мог относиться к другому содержимому.</text>
+<text x="92" y="958" fill="#D9E7E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="23" font-weight="400" letter-spacing="0">Сверь локальные правки, прежде чем опираться на него.</text>
+<rect x="92" y="979" width="230" height="34" rx="8" fill="#F2D99F"/>
+<text x="105" y="1002" fill="#412E15" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="0.75">НУЖНА СВЕРКА</text>
+<text x="64" y="1092" fill="#376561" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="1.1">03 / ЧТО ПРОВЕРЕНО</text>
+<rect x="64" y="1114" width="952" height="114" rx="13" fill="#E7EEE7"/>
+<text x="89" y="1148" fill="#255D52" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="1.05">ОПУБЛИКОВАННЫЙ ПИЛОТ RC1</text>
+<text x="89" y="1180" fill="#1A393D" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="400" letter-spacing="0">StateLore и ручной Markdown: по 11 успехов из 12.</text>
+<text x="89" y="1209" fill="#1A393D" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="400" letter-spacing="0">Markdown был быстрее; время подготовки не учитывалось.</text>
+<rect x="64" y="1243" width="952" height="114" rx="13" fill="#E7EEE7"/>
+<text x="89" y="1277" fill="#255D52" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="1.05">КАНДИДАТ НА РЕЛИЗ</text>
+<text x="89" y="1309" fill="#1A393D" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="400" letter-spacing="0">Проверен воспроизводимым набором синтетических сценариев.</text>
+<text x="89" y="1338" fill="#1A393D" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="400" letter-spacing="0">Сценарии и границы проверки см. в отчёте.</text>
+<path d="M64 1382H1016" stroke="#BCCEC5"/>
+<text x="64" y="1415" fill="#3D605A" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="0.95">ЛОКАЛЬНЫЕ ЗАПИСИ  /  БЕЗ СЕТЕВЫХ ВЫЗОВОВ В ЯДРЕ</text>
+<text x="945" y="1415" fill="#3D605A" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="1.0">RU</text>
+</svg>

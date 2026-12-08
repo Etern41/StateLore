@@ -4,7 +4,7 @@ description: Recover local project context and save decisions, failed approaches
 license: Apache-2.0
 compatibility: Requires the statelore CLI and Python 3.11+. Works offline. Git is optional.
 metadata:
-  version: "0.3.0rc2"
+  version: "0.3.0rc3"
 ---
 
 # StateLore

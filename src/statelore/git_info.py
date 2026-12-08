@@ -167,7 +167,7 @@ def inspect_git(workspace: Path, *, identity_only: bool = False, include_dirty: 
     dirty_count = 0
     dirty_known = False
     if not identity_only and include_dirty:
-        status_res = run(repo_root, "status", "--porcelain")
+        status_res = run(repo_root, "status", "--porcelain=v1", "--untracked-files=normal")
         if status_res is not None and status_res.returncode == 0:
             dirty_count = sum(1 for line in status_res.stdout.splitlines() if line.strip())
             dirty_known = True
