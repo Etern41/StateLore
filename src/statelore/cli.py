@@ -18,6 +18,7 @@ from typing import Any
 from statelore import __version__
 from statelore.brief import (
     DEFAULT_BUDGET_CHARS,
+    BriefResult,
     brief_json_document,
     build_brief,
     format_brief_text,
@@ -64,6 +65,7 @@ class AppContext:
     store_notice: str | None = None
     store_origin: str = "user"
     awaiting_initialization: bool = False
+    approval_unavailable: bool = False
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -92,6 +94,10 @@ def _build_parser() -> argparse.ArgumentParser:
     brief_p.add_argument("--max-chars", type=int, default=None)
     brief_p.add_argument("--max-records", type=int, default=12)
     brief_p.set_defaults(func=cmd_brief)
+
+    resume_p = sub.add_parser("resume-check", help="Report continuation evidence without executing a next step.")
+    resume_p.add_argument("--task", help="Select one task when several handoffs are open.")
+    resume_p.set_defaults(func=cmd_resume_check)
 
     note_p = sub.add_parser("note", help="Save a durable knowledge record.")
     note_p.add_argument("--kind", required=True, choices=[item.value for item in RecordKind])
@@ -257,8 +263,8 @@ def _workspace_identity(args: argparse.Namespace) -> tuple[Path, Path, GitState,
     omit_provenance = getattr(args, "no_git", False)
     git_state = inspect_git(
         workspace,
-        identity_only=omit_provenance or args.command not in {"brief", "note", "handoff", "check"},
-        include_dirty=args.command in {"brief", "handoff"},
+        identity_only=omit_provenance or args.command not in {"brief", "resume-check", "note", "handoff", "check"},
+        include_dirty=args.command in {"brief", "resume-check", "handoff"},
     )
     if git_state.identity_uncertain:
         raise UsageError("Git workspace identity is unavailable. Check Git and retry from the intended workspace.")
@@ -313,7 +319,10 @@ def _context(args: argparse.Namespace, *, local: bool = False, write: bool = Fal
     journal_dir = get_config_dir() / "store-transactions" if choice.origin == "approved" else None
     store = MemoryStore(choice.path, project_id, journal_dir=journal_dir, approved_identity=choice.identity)
     args.store_notice = notice
-    return AppContext(workspace, project_root, store, git_state, cfg, notice, choice.origin, choice.awaiting_initialization)
+    return AppContext(
+        workspace, project_root, store, git_state, cfg, notice, choice.origin,
+        choice.awaiting_initialization, choice.approval_unavailable,
+    )
 
 
 def _emit(args: argparse.Namespace, text: str, payload: dict[str, Any]) -> None:
@@ -445,10 +454,12 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_brief(args: argparse.Namespace) -> int:
-    ctx = _context(args)
-    if args.max_chars is not None:
-        budget = args.max_chars
+def _compile_brief(
+    ctx: AppContext, *, task: str | None, query: str | None = None,
+    max_chars: int | None = None, max_records: int = 12,
+) -> BriefResult:
+    if max_chars is not None:
+        budget = max_chars
     else:
         # Project config may tighten the budget. It cannot raise it: the file is untrusted.
         configured = ctx.config.default_budget_chars
@@ -456,21 +467,41 @@ def cmd_brief(args: argparse.Namespace) -> int:
     result = build_brief(
         ctx.store,
         ctx.project_root,
-        task=args.task,
-        query=args.query,
+        task=task,
+        query=query,
         max_chars=budget,
-        max_records=args.max_records,
+        max_records=max_records,
         git_state=ctx.git,
     )
     result.store_notice = ctx.store_notice
     result.store_origin = ctx.store_origin
     if not ctx.git.identity_uncertain:
         attach_operational_notice(result, ctx.project_root, branch=ctx.git.branch)
+    return result
+
+
+def cmd_brief(args: argparse.Namespace) -> int:
+    result = _compile_brief(
+        _context(args), task=args.task, query=args.query,
+        max_chars=args.max_chars, max_records=args.max_records,
+    )
     if args.format == "json":
         print(json.dumps(brief_json_document(result), indent=2, ensure_ascii=False))
     else:
         print(format_brief_text(result))
     args._notice_sent = True
+    return 0
+
+
+def cmd_resume_check(args: argparse.Namespace) -> int:
+    from statelore.resume import continuation_receipt
+
+    ctx = _context(args)
+    result = _compile_brief(ctx, task=args.task)
+    receipt = continuation_receipt(result, store_unavailable=ctx.approval_unavailable or ctx.awaiting_initialization)
+    details = ", ".join(receipt["reasons"]) or "no known blocker in the checked context"
+    text = f"Continuation: {receipt['status']} ({details}). This does not grant authorization."
+    _emit(args, text, dict(receipt))
     return 0
 
 
@@ -541,6 +572,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     ctx = _context(args)
     found = ctx.store.search_records(
         query=args.query,
+        branch=ctx.git.branch,
         kind=RecordKind(args.kind) if args.kind else None,
         topic=args.topic,
         tag=args.tag,

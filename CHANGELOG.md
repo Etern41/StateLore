@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0rc3 — candidate
+
+- Search uses the same branch applicability as brief. Independent replacements remain visible as a conflict; one converged replacement is not a conflict.
+- Git inspection explicitly includes untracked files even if local preferences hide them.
+- `resume-check` reports a bounded continuation receipt without returning remembered commands or authorizing action.
+- Canonical Markdown remains unchanged; no migration is required for these changes.
+
 ## 0.3.0rc2
 
 - Recover a task's current linked records, including effective replacements and connected conflicts. Combine recovery and targeted recall with `brief --task ... --query ...`.

@@ -4,5 +4,5 @@ from __future__ import annotations
 
 __all__ = ["SCHEMA_VERSION", "__version__"]
 
-__version__ = "0.3.0rc2"
+__version__ = "0.3.0rc3"
 SCHEMA_VERSION = 1

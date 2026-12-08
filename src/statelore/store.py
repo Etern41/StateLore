@@ -25,7 +25,7 @@ from typing import Any
 from statelore import SCHEMA_VERSION, __version__
 from statelore.errors import ConflictError, MalformedRecordError, NotFoundError, SecurityError, StoreError
 from statelore.git_info import validate_git_sha
-from statelore.graph import analyze_records
+from statelore.graph import analyze_records, records_for_branch
 from statelore.model import (
     CONFIDENCE_RANK,
     Confidence,
@@ -748,16 +748,20 @@ class MemoryStore:
         topic: str | None = None,
         tag: str | None = None,
         scope: str | None = None,
+        branch: str | None = None,
         include_superseded: bool = False,
         include_archived: bool = False,
         limit: int = 20,
     ) -> list[tuple[KnowledgeRecord, str]]:
         """Search a fresh canonical snapshot for ``(record, effective_status)`` pairs."""
-        snap = self.load_snapshot(include_archived=include_archived)
-        graph = analyze_records(snap.records)
+        # Archived records are needed for dependency lineage, but only returned on request.
+        snap = self.load_snapshot(include_archived=True)
+        records = records_for_branch(snap.records, branch)
+        archived = records_for_branch(snap.archived_records, branch)
+        graph = analyze_records([*records, *archived])
 
         pool: list[tuple[KnowledgeRecord, str]] = []
-        for rec in snap.records:
+        for rec in records:
             eff = "superseded" if rec.id in graph.superseded_by else rec.status.value
             if not include_superseded and eff == "superseded":
                 continue
@@ -765,7 +769,7 @@ class MemoryStore:
                 continue
             pool.append((rec, eff))
         if include_archived:
-            for rec in snap.archived_records:
+            for rec in archived:
                 pool.append((rec, rec.status.value))
 
         terms = query_terms(query)

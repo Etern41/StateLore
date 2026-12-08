@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from statelore.model import (
@@ -19,7 +20,7 @@ from statelore.model import (
 class ConflictNotice:
     """A structural conflict or epistemic warning between knowledge records."""
 
-    kind: str  # competing_topic | explicit_conflict | unverified_override | cycle_member
+    kind: str  # competing_topic | competing_replacements | explicit_conflict | unverified_override | cycle_member
     record_ids: tuple[str, ...]
     topic: str | None
     detail: str
@@ -30,10 +31,18 @@ class KnowledgeGraphReport:
     """Resolved effective state of a set of knowledge records."""
 
     active_records: list[KnowledgeRecord] = field(default_factory=list)
-    superseded_by: dict[str, str] = field(default_factory=dict)  # old_id -> terminal active/latest superseder
+    # Legacy projection for readers of retirement status; never use as a unique answer
+    # when the same predecessor also appears in competing_replacements.
+    superseded_by: dict[str, str] = field(default_factory=dict)
+    competing_replacements: dict[str, tuple[str, ...]] = field(default_factory=dict)
     cycles: list[list[str]] = field(default_factory=list)
     dangling_supersedes: list[tuple[str, str]] = field(default_factory=list)  # (record_id, missing_target_id)
     conflicts: list[ConflictNotice] = field(default_factory=list)
+
+
+def records_for_branch(records: Iterable[KnowledgeRecord], branch: str | None) -> list[KnowledgeRecord]:
+    """Return the project context plus records explicitly scoped to the current branch."""
+    return [record for record in records if record.scope != "branch" or (branch is not None and record.branch == branch)]
 
 
 def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
@@ -125,29 +134,52 @@ def analyze_records(records: list[KnowledgeRecord]) -> KnowledgeGraphReport:
                     )
                 )
 
-    # Compute transitive supersession: an active (non-retracted, non-archived) record
-    # transitively supersedes every record reachable through valid forward edges,
-    # unless the edge is blocked as an unverified override or part of a cycle.
-    eligible_roots = [
-        rec
-        for rec in sorted(records, key=lambda r: (chronological_rank(r.updated_at), r.id), reverse=True)
-        if rec.status == RecordStatus.ACTIVE and rec.id not in cycle_nodes
-    ]
+    # Propagate terminal active successors through the valid acyclic edges. One
+    # path can inherit a set without copying; only independent paths need a union.
+    incoming = dict.fromkeys(by_id, 0)
+    valid_forward: dict[str, list[str]] = {}
+    for item_id, targets in forward.items():
+        valid = [
+            older_id for older_id in targets
+            if item_id not in cycle_nodes and older_id not in cycle_nodes and (item_id, older_id) not in blocked_edges
+        ]
+        valid_forward[item_id] = valid
+        for older_id in valid:
+            incoming[older_id] += 1
+    pending = deque(item_id for item_id, count in incoming.items() if not count)
+    reached: dict[str, frozenset[str]] = {}
+    root_groups: dict[frozenset[str], tuple[str, tuple[str, ...]]] = {}
+    while pending:
+        item_id = pending.popleft()
+        roots = reached.pop(item_id, frozenset())
+        if len(roots) == 1:
+            report.superseded_by[item_id] = next(iter(roots))
+        elif roots:
+            if roots not in root_groups:
+                newest = max(roots, key=lambda root_id: (chronological_rank(by_id[root_id].updated_at), root_id))
+                root_groups[roots] = (newest, tuple(sorted(roots)))
+            newest, root_ids = root_groups[roots]
+            report.superseded_by[item_id] = newest
+            report.competing_replacements[item_id] = root_ids
+        elif by_id[item_id].status == RecordStatus.ACTIVE and item_id not in cycle_nodes:
+            roots = frozenset((item_id,))
+        for older_id in valid_forward[item_id]:
+            if roots:
+                previous = reached.get(older_id)
+                reached[older_id] = previous | roots if previous is not None and previous != roots else roots
+            incoming[older_id] -= 1
+            if not incoming[older_id]:
+                pending.append(older_id)
 
-    for root in eligible_roots:
-        # The highest-priority traversal that reached a node already visited all its descendants.
-        if root.id in report.superseded_by:
-            continue
-        queue = deque([root.id])
-        while queue:
-            curr_id = queue.popleft()
-            for older_id in forward.get(curr_id, ()):
-                if older_id in report.superseded_by or older_id in cycle_nodes:
-                    continue
-                if (curr_id, older_id) in blocked_edges:
-                    continue
-                report.superseded_by[older_id] = root.id
-                queue.append(older_id)
+    for root_ids in sorted(ids for _, ids in root_groups.values()):
+        report.conflicts.append(
+            ConflictNotice(
+                kind="competing_replacements",
+                record_ids=root_ids,
+                topic=None,
+                detail="Multiple applicable terminal records replace the same predecessor. Review them before continuing.",
+            )
+        )
 
     # Active records are those explicitly ACTIVE and not transitively superseded
     for rec in records:
