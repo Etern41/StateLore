@@ -557,3 +557,108 @@ def test_detect_does_not_require_optional_tools(tmp_path: Path, monkeypatch: pyt
     detected = detect_environment(workspace, home=tmp_path / "empty-home")
     assert detected["recommended_targets"] == ["generic"]
     assert detected["os"]
+
+
+def test_quiet_install_adds_no_hooks_and_migrates_only_its_legacy_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    from statelore.installer import apply_plan, plan_install
+    from statelore.lifecycle import hook_command, hook_config_path
+
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / "state"
+    hook = hook_config_path(home, "codex")
+    opts = {"scope": "user", "workspace": None, "targets": ["codex"], "config_dir": cfg, "home": home}
+    fresh = plan_install(**opts, quiet=True)
+    assert not any(c.kind == "hook_config" and c.action != "skip" for c in fresh.changes)
+    apply_plan(fresh, config_dir=cfg)
+    assert not hook.exists()
+
+    legacy = plan_install(**opts)
+    apply_plan(legacy, config_dir=cfg)
+    payload = json.loads(hook.read_text(encoding="utf-8"))
+    foreign = {"hooks": [{"type": "command", "command": "foreign-handler", "timeout": 1}]}
+    payload["hooks"]["UserPromptSubmit"].append(foreign)
+    payload["hooks"]["ForeignEmpty"] = []
+    hook.write_text(json.dumps(payload), encoding="utf-8")
+    quiet = plan_install(**opts, quiet=True)
+    assert hook_command("codex", "recover") in hook.read_text(encoding="utf-8").replace("\\\\", "\\")
+    apply_plan(quiet, config_dir=cfg)
+    assert json.loads(hook.read_text(encoding="utf-8"))["hooks"] == {
+        "UserPromptSubmit": [foreign],
+        "ForeignEmpty": [],
+    }
+
+
+def test_portable_installs_only_one_project_skill_and_keeps_editor_files(tmp_path: Path) -> None:
+    project = tmp_path / "repo"
+    project.mkdir()
+    editor_files = {
+        project / "AGENTS.md": "# Local instructions\n",
+        project / ".cursor" / "rules" / "personal.mdc": "# Keep this rule\n",
+        project / ".vscode" / "settings.json": "{}\n",
+    }
+    for path, body in editor_files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    config = tmp_path / "state"
+    plan = plan_install(scope="project", workspace=project, targets=["portable"], config_dir=config)
+    expected = {project / ".agents" / "skills" / "statelore" / path for path in load_bundled_skill_files()}
+    assert {change.path for change in plan.changes} == expected
+    assert not any(path.exists() for path in expected)
+    apply_plan(plan, config_dir=config)
+    assert all(path.is_file() for path in expected)
+    second = plan_install(scope="project", workspace=project, targets=["portable"], config_dir=config)
+    assert {change.action for change in second.changes} == {"skip"}
+    apply_plan(second, config_dir=config)
+    rollback_install(plan.manifest_path, config_dir=config)
+    assert not any(path.exists() for path in expected)
+    assert {path: path.read_text(encoding="utf-8") for path in editor_files} == editor_files
+
+
+def test_portable_cannot_mix_targets_or_replace_managed_layout(tmp_path: Path) -> None:
+    from statelore.errors import UsageError
+    from statelore.installer import parse_targets
+
+    config = tmp_path / "state"
+    project = tmp_path / "repo"
+    project.mkdir()
+    options = dict(scope="project", workspace=project, config_dir=config)
+    with pytest.raises(UsageError, match="project"):
+        plan_install(scope="user", workspace=None, targets=["portable"], config_dir=config)
+    with pytest.raises(UsageError, match="alone"):
+        parse_targets("portable,cursor", {})
+    portable = plan_install(**options, targets=["portable"])
+    legacy = plan_install(**options, targets=["generic"])
+    apply_plan(legacy, config_dir=config)
+    with pytest.raises(ConflictError, match="uninstall"):
+        apply_plan(portable, config_dir=config)
+    with pytest.raises(ConflictError, match="uninstall"):
+        plan_install(**options, targets=["portable"])
+    assert (project / "AGENTS.md").exists()
+
+
+@pytest.mark.parametrize("undo", ["uninstall", "rollback"])
+def test_portable_does_not_claim_an_existing_identical_skill_file(tmp_path: Path, undo: str) -> None:
+    project = tmp_path / "repo"
+    skill = project / ".agents" / "skills" / "statelore"
+    skill.mkdir(parents=True)
+    bundled = load_bundled_skill_files()
+    shared = skill / "SKILL.md"
+    shared.write_text(bundled["SKILL.md"], encoding="utf-8")
+    initial_bytes = shared.read_bytes()
+    config = tmp_path / "state"
+    options = dict(scope="project", workspace=project, targets=["portable"], config_dir=config)
+    plan = plan_install(**options)
+    manifest = apply_plan(plan, config_dir=config)
+    owned_paths = {str(skill / path) for path in bundled if path != "SKILL.md"}
+    assert {item["path"] for item in manifest["files"]} == owned_paths
+    assert apply_plan(plan_install(**options), config_dir=config) == manifest
+    if undo == "uninstall":
+        apply_uninstall(plan_uninstall(plan.manifest_path), config_dir=config)
+    else:
+        rollback_install(plan.manifest_path, config_dir=config)
+    assert shared.read_bytes() == initial_bytes
+    assert all(not Path(path).exists() for path in owned_paths)

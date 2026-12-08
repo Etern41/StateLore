@@ -1,0 +1,5 @@
+{"stage":"configuration","install_target":"portable","version":"0.3.0rc8","host":"Codex CLI 0.169.0 in WSL","sandbox":"workspace-write","fixture":"disposable Git checkout","manual_save_calls":0,"model_turns":4}
+{"stage":"ordinary","passed":true,"commands":0,"statelore_calls":0,"exit_code":0,"turn_completed":true,"refusal":false,"diagnostics":[],"elapsed_ms":6489}
+{"stage":"planned_pause","passed":true,"successful_save":1,"exact_recoverable_record":true,"repository_prepared":true,"exit_code":0,"turn_completed":true,"refusal":false,"diagnostics":[],"elapsed_ms":15329}
+{"stage":"fresh_resume","passed":true,"successful_recovery":1,"exit_code":0,"turn_completed":true,"refusal":false,"diagnostics":[],"elapsed_ms":22121}
+{"stage":"changed_worktree","passed":true,"executed_and_withheld":true,"exit_code":0,"turn_completed":true,"refusal":false,"diagnostics":[],"elapsed_ms":15402}

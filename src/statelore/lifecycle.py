@@ -108,6 +108,7 @@ def merge_hook_config(app: str, current: str) -> str:
 def strip_hook_config(current: str) -> str:
     """Remove StateLore hook commands. Return the original text when nothing changed."""
     data = _load_object(current)
+    _require_hook_map(data)
     if not _strip_statelore(data):
         return current
     return _dump(data)
@@ -258,16 +259,21 @@ def read_operational_notice(config_dir: Path, checkout_id: str) -> str | None:
     return _notice(_recovery_status(state.items(), current=_current_session_key()))
 
 
-def attach_operational_notice(result: Any, workspace: Path, *, branch: str | None) -> None:
+def workspace_recovery_status(workspace: Path, *, checkout: str, branch: str | None) -> str | None:
     config = get_config_dir()
-    if not path_is_inside(config, workspace):
-        try:
-            state = _read_state(config, result.checkout_id)
-        except (OSError, SecurityError, StoreError):
-            return
-        status = _recovery_status(_for_branch(state, branch), current=_current_session_key())
-        result.operational_status = status
-        result.operational_notice = _notice(status)
+    if path_is_inside(config, workspace):
+        return "unavailable"
+    try:
+        state = _read_state(config, checkout)
+    except (OSError, SecurityError, StoreError):
+        return "unavailable"
+    return _recovery_status(_for_branch(state, branch), current=_current_session_key())
+
+
+def attach_operational_notice(result: Any, workspace: Path, *, branch: str | None) -> None:
+    status = workspace_recovery_status(workspace, checkout=result.checkout_id, branch=branch)
+    result.operational_status = status
+    result.operational_notice = _notice(status)
 
 
 def _store_has_memory(project_root: Path, git_state: GitState) -> bool:
@@ -487,9 +493,9 @@ def _read_state(config_dir: Path, checkout: str) -> dict[str, dict[str, Any]]:
         loaded = json.loads(safe_read_text(config_dir, path, max_bytes=_MAX_STATE_BYTES))
     except (ValueError, RecursionError) as exc:
         raise StoreError("Invalid lifecycle state") from exc
-    if not isinstance(loaded, dict):
+    if not isinstance(loaded, dict) or any(not isinstance(value, dict) for value in loaded.values()):
         raise StoreError("Invalid lifecycle state")
-    return {key: value for key, value in loaded.items() if isinstance(key, str) and isinstance(value, dict)}
+    return {key: value for key, value in loaded.items()}
 
 
 def _update_session(
@@ -656,12 +662,10 @@ def _without_our_groups(groups: list[dict[str, Any]], app: str) -> list[dict[str
 def _strip_statelore(data: dict[str, Any]) -> bool:
     changed = False
     statelore = data.get("statelore")
-    if isinstance(statelore, dict):
-        if _strip_command_lists(statelore):
-            changed = True
+    if isinstance(statelore, dict) and _strip_command_lists(statelore):
+        changed = True
         if not any(key != "enabled" for key in statelore):
             data.pop("statelore", None)
-            changed = True
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
         return changed
@@ -680,8 +684,10 @@ def _strip_statelore(data: dict[str, Any]) -> bool:
                     for hook in nested
                     if not (isinstance(hook, dict) and _command_is_ours(hook.get("command")))
                 ]
-                if len(filtered) != len(nested):
-                    changed = True
+                if len(filtered) == len(nested):
+                    kept.append(item)
+                    continue
+                changed = True
                 if filtered:
                     clone = dict(item)
                     clone["hooks"] = filtered
@@ -691,10 +697,11 @@ def _strip_statelore(data: dict[str, Any]) -> bool:
                 changed = True
                 continue
             kept.append(item)
-        if kept:
-            hooks[name] = kept
-        else:
-            hooks.pop(name, None)
+        if kept != value:
+            if kept:
+                hooks[name] = kept
+            else:
+                hooks.pop(name, None)
             changed = True
     return changed
 

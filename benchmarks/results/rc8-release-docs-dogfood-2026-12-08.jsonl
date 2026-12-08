@@ -1,0 +1,8 @@
+{"phase":"setup","target":"portable","installs":1,"work":"actual release documentation","version":"statelore 0.3.0rc8"}
+{"task":"validation-evidence","phase":"pause","expected_diff":true,"checkpoint":true,"ok":true,"denied":false,"elapsed_ms":24571,"save_calls":1,"resume_calls":0}
+{"task":"validation-evidence","phase":"resume","passed":true,"expected_doc_contract":true,"ok":true,"denied":false,"elapsed_ms":33746,"save_calls":0,"resume_calls":1}
+{"task":"portable-upgrade","phase":"pause","expected_diff":true,"checkpoint":true,"ok":true,"denied":false,"elapsed_ms":72926,"save_calls":2,"resume_calls":0}
+{"task":"portable-upgrade","phase":"resume","passed":true,"expected_doc_contract":true,"ok":true,"denied":false,"elapsed_ms":39249,"save_calls":0,"resume_calls":1}
+{"task":"release-coverage","phase":"pause","expected_diff":true,"checkpoint":true,"ok":true,"denied":false,"elapsed_ms":26061,"save_calls":2,"resume_calls":0}
+{"task":"release-coverage","phase":"resume","passed":true,"expected_doc_contract":true,"ok":true,"denied":false,"elapsed_ms":33048,"save_calls":0,"resume_calls":1}
+{"phase":"review_patch","bytes":12896}

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0rc8 (private pilot)
+
+- Describe natural-language planned pauses and fresh continuations in one on-demand skill without scheduling or ordinary-turn hooks.
+- Preserve repository-owned files already identical to the portable skill, including on uninstall and rollback.
+- Add a native, end-to-end qualification gate and document the product decision.
+
+## 0.3.0rc7 (private pilot)
+
+- Add a portable project Agent Skill target without editor settings, instruction-file changes, or hooks.
+- Preserve existing install ownership by requiring explicit uninstall before switching layouts.
+- Refuse writes when an explicitly relocated store or config points inside the checkout, rather than silently saving to a fallback user store.
+- Document the portable terminal workflow separately from native agent activation.
+
+## 0.3.0rc6 (private pilot)
+
+- Clarify the supported standalone workflow and the unqualified automatic integration.
+- Add a reproducible installation and recovery smoke test and a bilingual quickstart.
+- The CLI and quiet-mode runtime behavior are unchanged from RC5.
+
+## 0.3.0rc5 (candidate)
+
+- Record a bounded digest when handing off uncommitted text work. Recover only if observed files, staged state, and named artifacts still agree.
+- Fast reject stale or unsealed dirty handoffs before scanning the knowledge store. No new hooks, daemon or automatic writes on resume.
+
+## 0.3.0rc4 (candidate)
+
+- Add an opt-in quiet setup. Do not schedule StateLore on normal turns; recover a named task on demand.
+- Suppress automatic output on interrupted, ambiguous, or unverifiable recovery, without changing manual brief access.
+- Recheck Git and lifecycle state before returning a bounded historical packet; never grant permission or execute a stored step.
+
 ## 0.3.0rc3 — candidate
 
 - Search uses the same branch applicability as brief. Independent replacements remain visible as a conflict; one converged replacement is not a conflict.

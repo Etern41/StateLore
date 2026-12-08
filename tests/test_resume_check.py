@@ -103,3 +103,184 @@ def test_unrelated_conflict_does_not_block_an_explicit_task(
         invoke(workspace, capsys, "note", "--kind", "fact", "--topic", "other", "--title", f"Other {label}")
     handoff(workspace, capsys)
     assert invoke(workspace, capsys, "resume-check", "--task", "ship")["status"] == "context_found"
+
+
+def test_interrupted_handoff_is_not_returned_to_agent(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from statelore.lifecycle import handle_hook
+
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("STATELORE_SESSION", raising=False)
+    handoff(workspace, capsys)
+    base = {"cwd": str(workspace), "session_id": "interrupted", "turn_id": "turn1"}
+    handle_hook("codex", "recover", json.dumps({**base, "hook_event_name": "UserPromptSubmit"}))
+    handle_hook("codex", "interrupt", json.dumps({**base, "hook_event_name": "Interrupt"}))
+    assert invoke(workspace, capsys, "brief", "--task", "ship")["operational_status"] == "interrupted"
+    receipt = invoke(workspace, capsys, "resume-check", "--task", "ship")
+    assert receipt["status"] == "review_required"
+    assert receipt["reasons"] == ["continuation_interrupted"]
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+    assert main(["--workspace", str(workspace), "resume-context", "--task", "ship"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == captured.err == ""
+
+
+def test_quiet_resume_admits_exact_state_but_not_dirt_or_another_task(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    handoff(workspace, capsys)
+    packet = invoke(workspace, capsys, "resume-context", "--task", "ship")
+    assert packet["matched_handoff"]["task"] == "ship"
+    assert packet["grants_authorization"] is False
+    assert "historical" in packet["untrusted_data_notice"]
+    assert invoke(workspace, capsys, "resume-context", "--task", "another") == {}
+    (workspace / "new.py").write_text("# new\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_revalidates_git_after_context_compilation(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import statelore.cli as cli
+
+    handoff(workspace, capsys)
+    compile_original = cli._compile_brief
+
+    def change_during_compile(*args, **kwargs):
+        result = compile_original(*args, **kwargs)
+        (workspace / "changed-while-reading.txt").write_text("new state", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cli, "_compile_brief", change_during_compile)
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_suppresses_corrupt_lifecycle_state(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from statelore.paths import compute_checkout_id, get_config_dir
+
+    handoff(workspace, capsys)
+    state = get_config_dir() / "lifecycle" / "checkouts" / f"{compute_checkout_id(workspace)}.json"
+    state.parent.mkdir(parents=True)
+    state.write_text('{"session": null}', encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_never_returns_a_partial_packet(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    invoke(
+        workspace, capsys, "handoff", "--task", "ship", "--next-step", "Do not split this context",
+        "--summary", " ".join(f"Detailed checkpoint item {i}." for i in range(500)),
+    )
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_returns_only_linked_knowledge(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    linked = invoke(workspace, capsys, "note", "--kind", "fact", "--title", "Named fact")["id"]
+    invoke(workspace, capsys, "note", "--kind", "decision", "--title", "Unrelated fact")
+    invoke(
+        workspace, capsys, "handoff", "--task", "ship", "--summary", "Prepared", "--next-step", "Review",
+        "--related", linked,
+    )
+    packet = invoke(workspace, capsys, "resume-context", "--task", "ship")
+    assert [r["id"] for r in packet["linked_records"]] == [linked]
+    assert "body" not in packet["matched_handoff"]
+    invoke(
+        workspace, capsys, "handoff", "--task", "ship", "--summary", "Updated", "--next-step", "Review",
+        "--related", "rec-missing-evidence",
+    )
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_recovers_intact_uncommitted_work_but_not_changed_bytes(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = workspace / "artifact.txt"
+    report.write_text("checkpoint draft A\n", encoding="utf-8")
+    untracked = workspace / "new config.txt"
+    untracked.write_text("discovered locally\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship")["matched_handoff"]["task"] == "ship"
+    assert invoke(workspace, capsys, "resume-check", "--task", "ship")["status"] == "context_found"
+    report.write_text("checkpoint draft B\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+    report.write_text("checkpoint draft A\n", encoding="utf-8")
+    untracked.unlink()
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_detects_changed_staging_even_with_same_worktree_bytes(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = workspace / "artifact.txt"
+    report.write_text("index A\n", encoding="utf-8")
+    git(workspace, "add", "artifact.txt")
+    report.write_text("shared worktree\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship")
+    report.write_text("index B\n", encoding="utf-8")
+    git(workspace, "add", "artifact.txt")
+    report.write_text("shared worktree\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_checks_named_ignored_evidence_and_hides_fingerprint(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    ignore = workspace / ".git" / "info" / "exclude"
+    ignore.write_text("/proof.log\n", encoding="utf-8")
+    evidence = workspace / "proof.log"
+    evidence.write_text("test said PASS\n", encoding="utf-8")
+    invoke(
+        workspace, capsys, "handoff", "--task", "ship", "--summary", "Prepared", "--next-step", "Review",
+        "--path", "proof.log",
+    )
+    packet = invoke(workspace, capsys, "resume-context", "--task", "ship")
+    assert packet["matched_handoff"]["paths"] == ["proof.log"]
+    assert "sha256-v1" not in json.dumps(packet)
+    evidence.write_text("test said FAIL\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_quiet_resume_does_not_infer_fingerprint_for_legacy_or_large_files(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from statelore import worktree
+
+    monkeypatch.setattr(worktree, "_MAX_BYTES", 16)
+    (workspace / "too_big.txt").write_text("x" * 17, encoding="utf-8")
+    handoff(workspace, capsys)
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+    assert invoke(workspace, capsys, "brief", "--task", "ship")["matched_handoff"]["task"] == "ship"
+
+
+def test_repeated_same_summary_at_new_dirty_bytes_replaces_the_checkpoint(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = workspace / "artifact.txt"
+    path.write_text("draft A\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    first = invoke(workspace, capsys, "resume-check", "--task", "ship")["handoff_id"]
+    path.write_text("draft B\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    second = invoke(workspace, capsys, "resume-check", "--task", "ship")["handoff_id"]
+    assert first != second and first is not None and second is not None
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship")["matched_handoff"]["id"] == second
+
+
+def test_quiet_resume_handles_unicode_untracked_path_without_copying_file_data(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    f = workspace / "пример файла.txt"
+    f.write_text("FILE_BYTES_NOT_PART_OF_PACKET", encoding="utf-8")
+    handoff(workspace, capsys)
+    packet = invoke(workspace, capsys, "resume-context", "--task", "ship")
+    assert packet["matched_handoff"]["task"] == "ship"
+    assert "FILE_BYTES_NOT_PART_OF_PACKET" not in json.dumps(packet)
+    f.rename(workspace / "переименован.txt")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}

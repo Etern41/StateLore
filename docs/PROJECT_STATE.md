@@ -1,6 +1,12 @@
 # Project state
 
-The last published release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. The starting candidate for the dependency-aware compiler is `54da77d732a9182d2100a98237366e68a0b33708` (`0.3.0rc1`). Its exact CI and live evidence are preserved separately. [RC1 qualification](benchmarks/rc1-qualification.md)
+## Actual preview status
+
+The 0.3.0rc8 preview is a separate [GitHub pre-release](https://github.com/Etern41/StateLore/releases/tag/v0.3.0rc8). PyPI and the latest stable GitHub release remain at version 0.2.0. [PyPI package](https://pypi.org/project/statelore/)
+
+Automatic recovery in a fresh session was verified for a planned pause in WSL with Codex CLI 0.169.0. Recovery after a forced process kill is outside the preview's support scope. [IDE compatibility](ide-compatibility.md)
+
+The last stable release is [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0) at `5b16000709d942db57e03d76c6f6e4e979971e53`. The starting candidate for the dependency-aware compiler is `54da77d732a9182d2100a98237366e68a0b33708` (`0.3.0rc1`). Its exact CI and live evidence are preserved separately. [RC1 qualification](benchmarks/rc1-qualification.md)
 
 ## Dependency-aware compiler
 

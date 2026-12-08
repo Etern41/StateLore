@@ -315,6 +315,7 @@ class Handoff:
     head_sha: str | None = None
     ancestor_sha: str | None = None
     dirty_count: int = 0
+    worktree_digest: str | None = field(default=None, kw_only=True)
     agent: str | None = None
     achieved: list[str] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
@@ -355,6 +356,8 @@ class Handoff:
             "paths": list(self.paths),
             "supersedes": list(self.supersedes),
         }
+        if self.worktree_digest:
+            meta["worktree_digest"] = self.worktree_digest
         return dump_document(meta, rendered_handoff_body(self))
 
     def to_dict(self) -> dict[str, Any]:
@@ -408,6 +411,13 @@ class Handoff:
         if not isinstance(dirty_val, int) or isinstance(dirty_val, bool) or dirty_val < 0:
             raise MalformedRecordError(f"Invalid dirty_count: {dirty_val!r}")
 
+        recorded_digest = _optional_str(meta, "worktree_digest")
+        if recorded_digest is not None and (
+            not recorded_digest.startswith("sha256-v1:") or len(recorded_digest) != 74
+            or any(ch not in "0123456789abcdef" for ch in recorded_digest[10:])
+        ):
+            raise MalformedRecordError("Invalid worktree evidence digest.")
+
         try:
             head_sha = validate_git_sha(_optional_str(meta, "head_sha"))
             ancestor_sha = validate_git_sha(_optional_str(meta, "ancestor_sha"))
@@ -431,6 +441,7 @@ class Handoff:
             head_sha=head_sha,
             ancestor_sha=ancestor_sha,
             dirty_count=dirty_val,
+            worktree_digest=recorded_digest,
             agent=_optional_str(meta, "agent"),
             achieved=_string_list(meta, "achieved"),
             evidence=_string_list(meta, "evidence"),

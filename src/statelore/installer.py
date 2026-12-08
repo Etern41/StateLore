@@ -41,7 +41,7 @@ from statelore.skill_assets import (
     validate_skill_frontmatter,
 )
 
-KNOWN_TARGETS = ("generic", "codex", "cursor", "claude", "antigravity")
+KNOWN_TARGETS = ("generic", "codex", "cursor", "claude", "antigravity", "portable")
 MANIFEST_VERSION = 1
 _MAX_INSTRUCTION_BYTES = 1_000_000
 _PLAN_ID_RE = re.compile(r"^[0-9a-f]{8}$")
@@ -249,7 +249,15 @@ def parse_targets(raw: str | None, detected: dict[str, Any]) -> list[str]:
             f"Unknown integration target(s): {', '.join(unknown)}. "
             f"Choose from: {', '.join(KNOWN_TARGETS)}, or auto."
         )
-    return list(dict.fromkeys(chosen))
+    targets = list(dict.fromkeys(chosen))
+    if "portable" in targets and targets != ["portable"]:
+        raise UsageError("The portable target must be selected alone.")
+    return targets
+
+
+def _check_portable_layout(prior: dict[str, Any] | None, targets: list[str]) -> None:
+    if prior and ((prior.get("targets") == ["portable"]) != (targets == ["portable"])):
+        raise ConflictError("Review and uninstall the current project layout before switching to or from portable.")
 
 
 def _skill_destination(scope: str, workspace: Path | None, home: Path, targets: list[str]) -> Path:
@@ -281,6 +289,7 @@ def _plan_owned_file(
     kind: str,
     recorded: dict[str, Any] | None,
     force: bool,
+    preserve_unmanaged_match: bool = False,
 ) -> PlannedChange:
     new_hash = sha256_text(content)
     if not path.exists():
@@ -295,6 +304,8 @@ def _plan_owned_file(
         return PlannedChange(path, kind, "refuse", "Could not read the existing file.", None, None)
     current_hash = sha256_text(current)
     if current_hash == new_hash:
+        if recorded is None and preserve_unmanaged_match:
+            return PlannedChange(path, kind, "skip", "Matching repository file stays unmanaged.", None, current_hash, "external")
         kept = recorded.get("action") if recorded else "create"
         return PlannedChange(path, kind, "skip", "Already matches this version.", None, current_hash, str(kept))
     recorded_hash = recorded.get("sha256") if recorded else None
@@ -390,6 +401,7 @@ def plan_install(
     home: Path | None = None,
     store_hint: str | None = None,
     force: bool = False,
+    quiet: bool = False,
 ) -> InstallPlan:
     """Build an install plan without writing anything."""
     if scope not in {"project", "user"}:
@@ -397,10 +409,16 @@ def plan_install(
     cfg = (config_dir or get_config_dir()).resolve()
     home_dir = (home or Path.home()).resolve()
     ws = workspace.expanduser().resolve() if workspace is not None else None
+    portable = "portable" in targets
+    if portable and targets != ["portable"]:
+        raise UsageError("The portable target must be selected alone.")
+    if portable and scope != "project":
+        raise UsageError("The portable target requires project scope.")
     if scope == "project" and ws is None:
         raise UsageError("Project install requires a workspace.")
     manifest_path = manifest_path_for(scope, ws, cfg)
     manifest = _load_manifest(manifest_path) if manifest_path.exists() else None
+    _check_portable_layout(manifest, targets)
     recorded = _manifest_index(manifest)
     allowed_root = ws if scope == "project" and ws is not None else home_dir
 
@@ -422,8 +440,17 @@ def plan_install(
         ensure_within_root(allowed_root, destination)
         prior = recorded.get(str(destination))
         plan.changes.append(
-            _plan_owned_file(destination, content, kind="skill_file", recorded=prior, force=force)
+            _plan_owned_file(
+                destination, content, kind="skill_file", recorded=prior, force=force, preserve_unmanaged_match=portable,
+            )
         )
+
+    if portable:
+        plan.notes.append(
+            "One project Agent Skill only. No AGENTS.md, editor settings, or hooks change. "
+            "Discovery depends on your agent; the CLI works independently."
+        )
+        return plan
 
     wants_agents = any(name in targets for name in ("generic", "codex", "cursor", "antigravity"))
     wants_claude = "claude" in targets
@@ -471,12 +498,17 @@ def plan_install(
                 continue
             path = hook_config_path(home_dir, app)
             ensure_within_root(allowed_root, path, allow_missing=True)
-            plan.changes.append(_plan_hook_config(path, app, recorded=recorded.get(str(path))))
-        plan.notes.append(
-            "Lifecycle hooks are added only for this user. A project install does not add them, "
-            "so a cloned repository cannot grant itself a hook. The application may ask you to trust "
-            "the hook command once. StateLore does not accept that prompt for you."
-        )
+            if quiet and not path.exists() and not is_reparse_or_symlink(path):
+                continue
+            plan.changes.append(_plan_hook_config(path, app, recorded=recorded.get(str(path)), quiet=quiet))
+        if quiet:
+            plan.notes.append("No StateLore lifecycle hooks. Existing StateLore hooks are removed only when this plan is applied.")
+        else:
+            plan.notes.append(
+                "Lifecycle hooks are added only for this user. A project install does not add them, "
+                "so a cloned repository cannot grant itself a hook. The application may ask you to trust "
+                "the hook command once. StateLore does not accept that prompt for you."
+            )
     if "antigravity" in targets and scope == "user":
         plan.notes.append(
             "Antigravity gets the skill only. Live recovery through its hooks has not been qualified."
@@ -485,7 +517,9 @@ def plan_install(
     return plan
 
 
-def _plan_hook_config(path: Path, app: str, *, recorded: dict[str, Any] | None) -> PlannedChange:
+def _plan_hook_config(
+    path: Path, app: str, *, recorded: dict[str, Any] | None, quiet: bool = False,
+) -> PlannedChange:
     """Merge StateLore's hook commands into an existing config, or create one."""
     if path.is_symlink():
         return PlannedChange(path, "hook_config", "refuse", "Hook configuration is a symlink.", None, None)
@@ -498,20 +532,21 @@ def _plan_hook_config(path: Path, app: str, *, recorded: dict[str, Any] | None) 
             return PlannedChange(path, "hook_config", "refuse", str(exc), None, None)
         previous = sha256_text(current)
     try:
-        merged = merge_hook_config(app, current)
+        merged = strip_hook_config(current) if quiet else merge_hook_config(app, current)
     except UsageError as exc:
         return PlannedChange(path, "hook_config", "refuse", str(exc), None, previous)
     merged_hash = sha256_text(merged)
     if previous is not None and previous == merged_hash:
         kept = str(recorded.get("action")) if recorded and recorded.get("action") else "create"
-        return PlannedChange(path, "hook_config", "skip", "Hook configuration already includes StateLore.", None, previous, kept)
+        reason = "No StateLore hooks to remove." if quiet else "Hook configuration already includes StateLore."
+        return PlannedChange(path, "hook_config", "skip", reason, None, previous, kept)
     if previous is None:
         return PlannedChange(path, "hook_config", "create", "Creating the lifecycle hook configuration.", merged, None)
     return PlannedChange(
         path,
         "hook_config",
         "update",
-        "Adding StateLore lifecycle hooks without removing other settings.",
+        "Removing StateLore lifecycle hooks only." if quiet else "Adding StateLore lifecycle hooks without removing other settings.",
         merged,
         previous,
     )
@@ -720,8 +755,6 @@ def apply_plan(
     cfg.mkdir(parents=True, exist_ok=True)
     journal = _journal_path(plan.manifest_path)
     allowed = plan.allowed_root.resolve()
-    for change in plan.changes:
-        _require_plan_snapshot(allowed, change)
     with store_lock(cfg):
         if journal.exists():
             raise ConflictError(
@@ -729,6 +762,12 @@ def apply_plan(
                 "Run `statelore rollback` before installing again."
             )
         prior = _load_manifest(plan.manifest_path)
+        _check_portable_layout(prior, plan.targets)
+        for change in plan.changes:
+            _require_plan_snapshot(allowed, change)
+        owned_changes = [
+            change for change in plan.changes if not (change.action == "skip" and change.recorded_action == "external")
+        ]
         if prior is not None and all(change.action == "skip" for change in plan.changes):
             known = _manifest_index(prior)
             if (
@@ -736,8 +775,8 @@ def apply_plan(
                 and prior.get("allowed_root") == str(allowed)
                 and prior.get("workspace") == (str(plan.workspace) if plan.workspace else None)
                 and prior.get("targets") == plan.targets
-                and set(known) == {str(change.path) for change in plan.changes}
-                and all(known[str(change.path)].get("sha256") == change.previous_sha256 for change in plan.changes)
+                and set(known) == {str(change.path) for change in owned_changes}
+                and all(known[str(change.path)].get("sha256") == change.previous_sha256 for change in owned_changes)
             ):
                 return prior
         backup_root = cfg / "backups" / f"{_now_stamp()}-{plan.scope}-{secrets.token_hex(4)}"
@@ -752,7 +791,7 @@ def apply_plan(
             "workspace": str(plan.workspace) if plan.workspace else None,
         }
         writes_journaled = 0
-        for change in plan.changes:
+        for change in owned_changes:
             if change.action == "skip" or change.content is None:
                 if change.previous_sha256 and change.path.exists():
                     entries.append(

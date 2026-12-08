@@ -2,6 +2,12 @@
 
 StateLore uses the same local CLI and skill across hosts. Codex, Cursor, and Claude Code have command-hook adapters that deliver a fixed reminder. The agent reads memory through `statelore brief` and saves a note or handoff in its current turn. Stop records lifecycle state without scheduling another model turn.
 
+## Quiet pilot qualification
+
+The standalone command is demonstrated on Windows and Linux with an installed candidate wheel. The quiet skill is qualified for planned handoff in WSL with Codex CLI 0.169.0 only, not for automatic recovery in other native environments. [Release evidence](release-preview.md). In Codex CLI 0.169.0 on Windows, an ordinary turn ran without tools, and a fresh continuation selected the skill but the host refused the skill-file read under the tested policy. No StateLore command ran in that continuation. In a separate managed Linux environment, Codex CLI 0.172.0-alpha.2 failed to initialize its app-server client on a read-only filesystem, before any model turn or skill run. Neither result establishes what happens in other installations, and neither justifies changing host security settings. Use the direct CLI where available.
+
+The table below records historical and adapter-specific results, **not quiet-pilot support**.
+
 ## Host evidence
 
 | Host and scope | Candidate integration | Evidence |

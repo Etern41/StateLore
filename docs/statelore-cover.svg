@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="336" viewBox="0 0 1000 336" role="img" aria-labelledby="title description">
+  <title id="title">StateLore</title>
+  <desc id="description">Resume the task, not the chat. A local handoff checks task and checkout before returning context.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#112e33"/><stop offset="1" stop-color="#0b1c25"/></linearGradient>
+    <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#90d5bb" opacity=".12"/></pattern>
+    <clipPath id="frame"><rect width="1000" height="336" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1000" height="336" fill="url(#background)"/>
+    <rect x="660" width="340" height="336" fill="url(#grid)"/>
+    <path d="M660 0v336" stroke="#93d8bc" opacity=".28"/>
+    <g font-family="DejaVu Sans, Arial, sans-serif">
+      <text x="54" y="58" fill="#9ae1c2" font-size="21" font-weight="700" letter-spacing="3">STATELORE</text>
+      <text x="48" y="135" fill="#faf7ed" font-size="53" font-weight="700" letter-spacing="-2">Resume the task,</text>
+      <text x="48" y="199" fill="#faf7ed" font-size="53" font-weight="700" letter-spacing="-2">not the chat.</text>
+      <text x="54" y="263" fill="#b9d1c9" font-size="22">Checked handoffs for AI coding agents.</text>
+      <text x="54" y="305" fill="#8bc6b1" font-size="14" font-weight="700" letter-spacing="2">LOCAL MARKDOWN / GIT-AWARE / OFFLINE CLI</text>
+      <rect x="703" y="60" width="247" height="214" rx="16" fill="#102a30" stroke="#537d75"/>
+      <text x="728" y="98" fill="#9ae1c2" font-size="14" font-weight="700" letter-spacing="2">HANDOFF</text>
+      <path d="M728 116h196" stroke="#537d75"/>
+      <circle cx="738" cy="145" r="5" fill="#a2e3c5"/><text x="757" y="151" fill="#edf6ef" font-size="17">Named task</text>
+      <circle cx="738" cy="179" r="5" fill="#a2e3c5"/><text x="757" y="185" fill="#edf6ef" font-size="17">Matching checkout</text>
+      <path d="M728 207h196" stroke="#537d75"/>
+      <path d="m732 234 5 5 9-11" fill="none" stroke="#a2e3c5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="757" y="240" fill="#a2e3c5" font-size="17" font-weight="700">Context available</text>
+    </g>
+  </g>
+</svg>

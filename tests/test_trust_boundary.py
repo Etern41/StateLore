@@ -241,3 +241,24 @@ def test_old_user_data_dir_is_not_reused(tmp_path: Path, monkeypatch: pytest.Mon
     assert chosen != old.resolve()
     assert chosen.name == project_id
     assert "statelore" in chosen.parts
+
+
+@pytest.mark.parametrize("env_name", ["STATELORE_HOME", "STATELORE_STORE", "STATELORE_CONFIG_DIR"])
+def test_writes_do_not_fall_back_after_in_project_environment_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], env_name: str,
+) -> None:
+    project = tmp_path / "checkout"
+    project.mkdir()
+    outside = tmp_path / "outside"
+    monkeypatch.setattr(Path, "home", lambda: outside / "home")
+    monkeypatch.setenv("LOCALAPPDATA", str(outside / "os-data"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(outside / "os-data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(outside / "os-config"))
+    for name in ("STATELORE_HOME", "STATELORE_STORE", "STATELORE_CONFIG_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(env_name, str(project / "memory"))
+    rc = main(["--workspace", str(project), "handoff", "--task", "demo", "--summary", "Worked", "--next-step", "Continue"])
+    assert rc == 2
+    assert "Nothing was written" in capsys.readouterr().err
+    assert not outside.exists()
+    assert not (project / "memory").exists()

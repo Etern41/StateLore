@@ -1,17 +1,19 @@
 # Install
 
-Install places a skill and a short instruction block so an agent can find StateLore. It does not move memory, and it does not change MCP servers, model settings, permissions, or editor settings outside the files in the plan.
+For a new project, start with the [isolated portable pilot](#isolate-a-live-pilot). The portable target installs the project skill. Installation leaves memory in place and limits changes to the files listed in the plan.
 
-The usual install is once per user.
+## Legacy install options
+
+For a quiet user-wide setup, install the candidate wheel, then preview once per user. Plain `setup` selects the legacy hook-enabled profile.
 
 ```bash
-statelore setup
+statelore setup --quiet
 statelore setup --yes PLAN
 ```
 
 The first command saves a plan for this StateLore version and prints its id. Each preview is a separate file, so a second preview does not replace the first. On a terminal, StateLore can ask you to apply the plan it just printed. `--yes PLAN` applies that id. `--yes` without an id applies a plan only when one preview is waiting. If a listed file changed after the preview, or the package was upgraded, nothing from that plan is written. The plan files live in the StateLore config directory and should be readable only by you.
 
-Use project scope when one checkout should carry its own skill.
+For the legacy project layout with managed instructions, select the host targets explicitly.
 
 ```bash
 statelore install --scope project --targets generic,cursor
@@ -22,7 +24,7 @@ statelore install --scope project --targets generic,cursor --yes PLAN
 
 ## What gets written
 
-Project scope installs the following files as applicable.
+The portable project target installs only `.agents/skills/statelore/`. The legacy project layout installs the following files as applicable.
 
 - `.agents/skills/statelore/` — one skill copy. Codex, Cursor, Antigravity, and generic agents read this layout. The skill is not also copied into `.cursor/skills`, so Cursor does not load it twice.
 - `AGENTS.md` — a managed block between `<!-- statelore:begin ... -->` and `<!-- statelore:end -->`. Text outside the block is kept.
@@ -31,7 +33,7 @@ Project scope installs the following files as applicable.
 
 User scope writes the skill under `~/.agents/skills/statelore` (or `~/.claude/skills/statelore` when Claude is the only target). Codex and Claude user instructions are updated only when those targets are selected.
 
-User scope also merges lifecycle hooks into the documented files.
+The legacy user profile merges lifecycle hooks into the documented files. Quiet setup adds none and only removes StateLore-owned hooks already present; the plan lists what changes.
 
 - Codex: `~/.codex/hooks.json`
 - Cursor: `~/.cursor/hooks.json`
@@ -69,18 +71,33 @@ Use a new terminal and a private disposable directory with separate `repo`, `sta
 
 Check which system and user instructions, skills, and hooks the host loads before counting a run. A separate `CODEX_HOME` isolates Codex state. Use a clean OS profile if shared home customization would otherwise affect the comparison. Keep managed host policy in force. [Codex config locations](https://learn.chatgpt.com/docs/config-file/config-basic), [Codex hook sources](https://learn.chatgpt.com/docs/hooks#where-codex-looks-for-hooks)
 
-Run a project-scope preview for `generic,codex,cursor` in the disposable checkout and apply the reviewed plan. This installs the skill for both hosts. To exercise the Codex adapter as well, place its reviewed `hooks.json` in the disposable `CODEX_HOME`. StateLore's user-scope installer uses the OS home directory, so changing only `CODEX_HOME` does not redirect its writes. To generate a fixture using the same hook definitions as the installer, run this with the pilot interpreter while the disposable `CODEX_HOME` is empty.
+From the disposable checkout, run the preview with the candidate wheel installed in the active environment. Review the plan, then replace `PLAN_ID` in the second command with the ID printed by the preview.
 
-```text
-python -I -c "import os; from pathlib import Path; from statelore.lifecycle import merge_hook_config; (Path(os.environ['CODEX_HOME']) / 'hooks.json').open('x', encoding='utf-8').write(merge_hook_config('codex', '{}'))"
+```bash
+statelore install --scope project --targets portable
+statelore install --scope project --yes PLAN_ID
 ```
 
-Review the hook file and verify the sandbox before signing in. On Windows use `codex sandbox -P :workspace -C <repo> <command>` with a harmless workspace operation. In the live session grant the writable StateLore directory explicitly. Limit writes to the disposable checkout and this store. Keep the directory containing the Codex login outside the additional writable roots.
+The plan installs only `.agents/skills/statelore/` in the checkout and leaves `AGENTS.md` and hooks untouched.
+
+Verify the sandbox before signing in. On Windows use `codex sandbox -P :workspace -C <repo> <command>` with a harmless workspace operation. In the live session grant the writable StateLore directory explicitly. Limit writes to the disposable checkout and this store. Keep the directory containing the Codex login outside the additional writable roots.
 
 ```text
 codex --no-daemon -C <repo> -s workspace-write -a on-request --add-dir <statelore-home>
 ```
 
-Use the normal sign-in flow for the isolated profile and the existing authorized subscription. Trust the disposable workspace and the reviewed hook definitions in the native client. Keep interactive confirmation for permission requests. Continue with the [bounded pilot](compatibility.md#bounded-live-pilot) after preflight succeeds. Keep revision, platform, permission mode, timings, and redacted receipts. At the end, remove the disposable profiles and store under the pilot directory after preserving those receipts.
+Use the normal sign-in flow for the isolated profile and the existing authorized subscription. Trust the disposable workspace in the native client. Keep interactive confirmation for permission requests. Continue with the [bounded pilot](compatibility.md#bounded-live-pilot) after preflight succeeds. Keep revision, platform, permission mode, timings, and redacted receipts. At the end, remove the disposable profiles and store under the pilot directory after preserving those receipts.
 
 For the Cursor recovery leg, start a separate local instance with `cursor --new-window --user-data-dir <cursor-home> <repo>` from the pilot terminal. This selects separate editor data. Cursor still has its native user hook search path. Confirm the project skill is available and that a shell command from the local agent can reach the dedicated interpreter and approved store. [Cursor hook sources](https://cursor.com/docs/hooks#configuration), [Cursor skill directories](https://cursor.com/docs/skills#skill-directories)
+
+### Legacy hook-enabled pilot
+
+Use a separate disposable checkout to test the legacy managed layout. Preview a project install with `--targets generic,codex,cursor` and apply the reviewed plan by ID. This installs the skill for both hosts.
+
+To exercise the Codex adapter, generate a fixture from the same hook definitions as the installer. Run the following with the pilot interpreter while the disposable `CODEX_HOME` is empty. The user-scope installer uses the OS home directory, so changing only `CODEX_HOME` does not redirect its writes.
+
+```text
+python -I -c "import os; from pathlib import Path; from statelore.lifecycle import merge_hook_config; (Path(os.environ['CODEX_HOME']) / 'hooks.json').open('x', encoding='utf-8').write(merge_hook_config('codex', '{}'))"
+```
+
+Review the hook file before signing in, then trust the reviewed definitions in the native client.

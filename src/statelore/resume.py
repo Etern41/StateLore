@@ -17,7 +17,9 @@ class ContinuationReceipt(TypedDict):
     grants_authorization: Literal[False]
 
 
-def continuation_receipt(result: BriefResult, *, store_unavailable: bool = False) -> ContinuationReceipt:
+def continuation_receipt(
+    result: BriefResult, *, store_unavailable: bool = False, current_worktree_digest: str | None = None,
+) -> ContinuationReceipt:
     """Summarize only evidence checks; never emit historical instructions."""
     receipt: ContinuationReceipt = {
         "schema_version": 1,
@@ -30,6 +32,9 @@ def continuation_receipt(result: BriefResult, *, store_unavailable: bool = False
     reasons = receipt["reasons"]
     if store_unavailable:
         reasons.append("store_unavailable")
+    elif result.operational_status is not None:
+        receipt["status"] = "review_required"
+        reasons.append(f"continuation_{result.operational_status}")
     elif result.load_errors:
         reasons.append("store_incomplete")
     elif result.handoff_status == "none":
@@ -48,8 +53,11 @@ def continuation_receipt(result: BriefResult, *, store_unavailable: bool = False
                 reasons.append("revision_requires_review")
             if not result.dirty_known:
                 reasons.append("worktree_unknown")
-            elif result.dirty_count or handoff.dirty_count:
-                # A count is not a content fingerprint, even when both counts agree.
+            elif handoff.worktree_digest:
+                if current_worktree_digest != handoff.worktree_digest:
+                    reasons.append("worktree_changed_or_dirty")
+            elif result.dirty_count or handoff.dirty_count or handoff.paths:
+                # A count is not a content fingerprint. Named artifacts need evidence too.
                 reasons.append("worktree_changed_or_dirty")
         if result.stale_path_warnings:
             reasons.append("evidence_requires_review")

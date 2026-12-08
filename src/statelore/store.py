@@ -153,10 +153,12 @@ class MemoryStore:
             raise StoreError(f"Cannot enumerate memory directory {directory.relative_to(self.root)}: {exc}") from exc
         return [directory / name for name in names]
 
-    def _item_registry(self, item_id: str | None = None) -> dict[str, list[Path]]:
+    def _item_registry(
+        self, item_id: str | None = None, *, directories: tuple[Path, ...] | None = None,
+    ) -> dict[str, list[Path]]:
         # An unreadable archive still reserves its ID and can suppress a live twin.
         slots: dict[str, list[Path]] = {}
-        for directory in self._item_dirs:
+        for directory in self._item_dirs if directories is None else directories:
             for path in self._item_paths(directory, item_id):
                 slots.setdefault(path.stem.casefold(), []).append(path)
         return slots
@@ -227,13 +229,21 @@ class MemoryStore:
         self._verify_approval()
         return result
 
-    def _read_snapshot(self, *, include_archived: bool = False) -> StoreSnapshot:
+    def probe_handoffs(self) -> StoreSnapshot:
+        """Read only handoff files for early rejection. Never use to admit context."""
+        self._verify_approval()
+        result = self._journal.read_consistent(lambda: self._read_snapshot(handoffs_only=True))
+        self._verify_approval()
+        return result
+
+    def _read_snapshot(self, *, include_archived: bool = False, handoffs_only: bool = False) -> StoreSnapshot:
         snap = StoreSnapshot()
-        registry = self._item_registry()
+        dirs = (self.handoffs_dir, self.archive_handoffs_dir) if handoffs_only else self._item_dirs
+        registry = self._item_registry(directories=dirs) if handoffs_only else self._item_registry()
         archived_records: list[KnowledgeRecord] = []
         archived_handoffs: list[Handoff] = []
         unreliable_archives: set[Path] = set()
-        for item in self._load_items(registry, self._item_dirs, snap.errors, unreliable_archives=unreliable_archives):
+        for item in self._load_items(registry, dirs, snap.errors, unreliable_archives=unreliable_archives):
             if item.file_path is None:
                 raise StoreError(f"Stored item {item.id} has no file path.")
             if isinstance(item, KnowledgeRecord):
@@ -587,6 +597,7 @@ class MemoryStore:
         head_sha: str | None = None,
         ancestor_sha: str | None = None,
         dirty_count: int = 0,
+        worktree_digest: str | None = None,
         agent: str | None = None,
         achieved: list[str] | None = None,
         evidence: list[str] | None = None,
@@ -685,6 +696,7 @@ class MemoryStore:
                         and prior.head_sha == wanted_sha
                         and prior.ancestor_sha == wanted_ancestor
                         and prior.dirty_count == max(0, dirty_count)
+                        and prior.worktree_digest == worktree_digest
                         and prior.agent == wanted_agent
                         and prior.status == status
                     ):
@@ -716,6 +728,7 @@ class MemoryStore:
                 head_sha=validate_git_sha(head_sha),
                 ancestor_sha=validate_git_sha(ancestor_sha or head_sha),
                 dirty_count=max(0, dirty_count),
+                worktree_digest=worktree_digest,
                 agent=agent.strip() if agent else None,
                 achieved=[x.strip() for x in (achieved or []) if x.strip()],
                 evidence=[x.strip() for x in (evidence or []) if x.strip()],
