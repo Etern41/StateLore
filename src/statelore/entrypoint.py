@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import sys
 from typing import TYPE_CHECKING
 
@@ -53,8 +55,15 @@ def main() -> int:
             return _dispatch()
         finally:
             sys.stdout.flush()
-    except BrokenPipeError:
+    except OSError as exc:
+        fd = sys.stdout.fileno()
+        # The Windows CRT can report EINVAL instead of EPIPE on a closed pipe.
+        closed_windows_pipe = (
+            sys.platform == "win32" and exc.errno == errno.EINVAL and stat.S_ISFIFO(os.fstat(fd).st_mode)
+        )
+        if not isinstance(exc, BrokenPipeError) and not closed_windows_pipe:
+            raise
         # Prevent a second flush failure during Python shutdown.
         with open(os.devnull, "wb") as sink:
-            os.dup2(sink.fileno(), sys.stdout.fileno())
+            os.dup2(sink.fileno(), fd)
         return 1
