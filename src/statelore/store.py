@@ -598,6 +598,7 @@ class MemoryStore:
         ancestor_sha: str | None = None,
         dirty_count: int = 0,
         worktree_digest: str | None = None,
+        staged_commit_seal: str | None = None,
         agent: str | None = None,
         achieved: list[str] | None = None,
         evidence: list[str] | None = None,
@@ -697,6 +698,7 @@ class MemoryStore:
                         and prior.ancestor_sha == wanted_ancestor
                         and prior.dirty_count == max(0, dirty_count)
                         and prior.worktree_digest == worktree_digest
+                        and prior.staged_commit_seal == staged_commit_seal
                         and prior.agent == wanted_agent
                         and prior.status == status
                     ):
@@ -729,6 +731,7 @@ class MemoryStore:
                 ancestor_sha=validate_git_sha(ancestor_sha or head_sha),
                 dirty_count=max(0, dirty_count),
                 worktree_digest=worktree_digest,
+                staged_commit_seal=staged_commit_seal,
                 agent=agent.strip() if agent else None,
                 achieved=[x.strip() for x in (achieved or []) if x.strip()],
                 evidence=[x.strip() for x in (evidence or []) if x.strip()],

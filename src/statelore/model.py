@@ -316,6 +316,7 @@ class Handoff:
     ancestor_sha: str | None = None
     dirty_count: int = 0
     worktree_digest: str | None = field(default=None, kw_only=True)
+    staged_commit_seal: str | None = field(default=None, kw_only=True)
     agent: str | None = None
     achieved: list[str] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
@@ -358,6 +359,8 @@ class Handoff:
         }
         if self.worktree_digest:
             meta["worktree_digest"] = self.worktree_digest
+        if self.staged_commit_seal:
+            meta["staged_commit_seal"] = self.staged_commit_seal
         return dump_document(meta, rendered_handoff_body(self))
 
     def to_dict(self) -> dict[str, Any]:
@@ -418,6 +421,13 @@ class Handoff:
         ):
             raise MalformedRecordError("Invalid worktree evidence digest.")
 
+        seal = _optional_str(meta, "staged_commit_seal")
+        if seal is not None and (
+            not seal.startswith("sha256-v1:") or len(seal) != 74
+            or any(ch not in "0123456789abcdef" for ch in seal[10:])
+        ):
+            raise MalformedRecordError("Invalid staged commit evidence digest.")
+
         try:
             head_sha = validate_git_sha(_optional_str(meta, "head_sha"))
             ancestor_sha = validate_git_sha(_optional_str(meta, "ancestor_sha"))
@@ -442,6 +452,7 @@ class Handoff:
             ancestor_sha=ancestor_sha,
             dirty_count=dirty_val,
             worktree_digest=recorded_digest,
+            staged_commit_seal=seal,
             agent=_optional_str(meta, "agent"),
             achieved=_string_list(meta, "achieved"),
             evidence=_string_list(meta, "evidence"),

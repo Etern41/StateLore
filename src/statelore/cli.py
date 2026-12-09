@@ -528,6 +528,20 @@ def _current_worktree_digest(ctx: AppContext, result: BriefResult) -> str | None
     return worktree_digest(ctx.git, handoff.paths)
 
 
+def _verified_staged_commit(ctx: AppContext, result: BriefResult) -> bool:
+    from statelore.worktree import verify_staged_commit
+
+    if result.handoff_status != "matched" or result.operational_status is not None:
+        return False
+    handoff = result.matched_handoff
+    ancestry = result.handoff_ancestry
+    return bool(
+        handoff and handoff.staged_commit_seal and handoff.worktree_digest
+        and ancestry and ancestry.status == "ahead" and ancestry.commits_ahead == 1
+        and verify_staged_commit(ctx.git, handoff.paths, handoff.head_sha, handoff.staged_commit_seal)
+    )
+
+
 def cmd_resume_check(args: argparse.Namespace) -> int:
     from statelore.resume import continuation_receipt
 
@@ -537,6 +551,7 @@ def cmd_resume_check(args: argparse.Namespace) -> int:
         result,
         store_unavailable=ctx.approval_unavailable or ctx.awaiting_initialization,
         current_worktree_digest=_current_worktree_digest(ctx, result),
+        staged_commit_verified=_verified_staged_commit(ctx, result),
     )
     details = ", ".join(receipt["reasons"]) or "no known blocker in the checked context"
     text = f"Continuation: {receipt['status']} ({details}). This does not grant authorization."
@@ -565,7 +580,10 @@ def _quiet_packet(ctx: AppContext, *, task: str | None) -> tuple[str, str | None
         if not probe.worktree_digest or worktree_digest(gs, probe.paths) != probe.worktree_digest:
             return "", "worktree_changed_or_dirty"
     result = _compile_brief(ctx, task=task, include_operational=False)
-    receipt = continuation_receipt(result, current_worktree_digest=_current_worktree_digest(ctx, result))
+    handoff = result.matched_handoff
+    receipt = continuation_receipt(
+        result, current_worktree_digest=_current_worktree_digest(ctx, result), staged_commit_verified=_verified_staged_commit(ctx, result),
+    )
     if receipt["status"] != "context_found":
         if receipt["handoff_id"] is not None:
             for reason in ("revision_requires_review", "worktree_changed_or_dirty"):
@@ -576,7 +594,6 @@ def _quiet_packet(ctx: AppContext, *, task: str | None) -> tuple[str, str | None
         return "", None
     if workspace_recovery_status(ctx.project_root, checkout=checkout, branch=gs.branch) is not None:
         return "", None
-    handoff = result.matched_handoff
     if handoff is None:
         return "", None
     dependencies = [r for r in result.active_records if r.id in result.related_ids]
@@ -653,15 +670,20 @@ def cmd_handoff(args: argparse.Namespace) -> int:
     ctx = _context(args, write=True)
     if ctx.git.is_repo and not ctx.git.dirty_known and not args.no_git:
         raise UsageError("Git could not inspect the working tree. Retry or explicitly omit Git provenance with --no-git.")
-    from statelore.worktree import worktree_digest
+    from statelore.worktree import staged_commit_seal, worktree_digest
 
     checkpoint = begin_checkpoint(ctx.project_root, ctx.git.branch)
     status = HandoffStatus(args.status)
-    digest = None
+    digest = seal = None
     if not args.no_git and status == HandoffStatus.OPEN and (ctx.git.dirty_count or args.path):
-        digest = worktree_digest(ctx.git, [path.strip() for path in args.path if path.strip()])
+        paths = [path.strip() for path in args.path if path.strip()]
+        digest = worktree_digest(ctx.git, paths)
+        if digest and ctx.git.dirty_count:
+            seal = staged_commit_seal(ctx.git, paths)
+            if seal and worktree_digest(ctx.git, paths) != digest:
+                digest = seal = None
         if digest and inspect_git(ctx.project_root) != ctx.git:
-            digest = None
+            digest = seal = None
     handoff = ctx.store.add_handoff(
         task=args.task,
         summary=args.summary,
@@ -672,6 +694,7 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         head_sha=None if args.no_git else ctx.git.head_sha,
         dirty_count=0 if args.no_git else ctx.git.dirty_count,
         worktree_digest=digest,
+        staged_commit_seal=seal,
         agent=args.agent,
         achieved=args.achieved,
         evidence=args.evidence,

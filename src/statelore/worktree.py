@@ -55,6 +55,22 @@ def worktree_digest(state: GitState, paths: list[str]) -> str | None:
     names = changed | set(paths)
     if len(names) > _MAX_FILES or not names:
         return None
+    items = _file_evidence(root, names)
+    if items is None:
+        return None
+    # Guard staged/index changes or newly introduced paths during observation.
+    if _tracked_changes(root) != status:
+        return None
+    material = json.dumps([state.head_sha, raw, items], ensure_ascii=True, separators=(",", ":"))
+    return "sha256-v1:" + hashlib.sha256(material.encode("ascii")).hexdigest()
+
+
+
+def _file_evidence(
+    root: Path, names: set[str], *, object_format: str = "", blobs: dict[str, str] | None = None,
+) -> list[tuple[str, int, str]] | None:
+    if len(names) > _MAX_FILES:
+        return None
     remaining = _MAX_BYTES
     items: list[tuple[str, int, str]] = []
     try:
@@ -79,11 +95,108 @@ def worktree_digest(state: GitState, paths: list[str]) -> str | None:
             ):
                 return None
             remaining -= len(data)
+            if blobs is not None:
+                obj = hashlib.new(object_format)
+                obj.update(f"blob {len(data)}\0".encode("ascii"))
+                obj.update(data)
+                blobs[name] = obj.hexdigest()
             items.append((name, stat.S_IMODE(after.st_mode), hashlib.sha256(data).hexdigest()))
     except (OSError, StateLoreError, ValueError):
         return None
-    # Guard staged/index changes or newly introduced paths during observation.
-    if _tracked_changes(root) != status:
+    return items
+
+
+def _index_proof(root: Path) -> dict[str, tuple[str, str]] | None:
+    index = _run_git(root, ["ls-files", "--stage", "-z"])
+    flags = _run_git(root, ["ls-files", "-v", "-z"])
+    if (
+        index is None or flags is None or index.returncode or flags.returncode
+        or "\ufffd" in index.stdout + flags.stdout
+        or not index.stdout.endswith("\0") or not flags.stdout.endswith("\0")
+    ):
         return None
-    material = json.dumps([state.head_sha, raw, items], ensure_ascii=True, separators=(",", ":"))
-    return "sha256-v1:" + hashlib.sha256(material.encode("ascii")).hexdigest()
+    entries: dict[str, tuple[str, str]] = {}
+    for entry in index.stdout.split("\0")[:-1]:
+        fields, separator, name = entry.partition("\t")
+        parts = fields.split()
+        if not separator or len(parts) != 3 or parts[2] != "0" or parts[0] not in {"100644", "100755"} or name in entries:
+            return None
+        entries[name] = (parts[0], parts[1])
+    flag_entries = flags.stdout.split("\0")[:-1]
+    if len(flag_entries) != len(entries) or set(flag_entries) != {"H " + name for name in entries}:
+        return None
+    return entries
+
+
+def _commit_receipt(
+    root: Path, named: list[str], changed: set[str], anchor: str, *, unstaged: set[str] | None = None,
+) -> str | None:
+    index = _index_proof(root)
+    if index is None or not changed or not changed.union(named) <= index.keys():
+        return None
+    if unstaged:
+        result = _run_git(root, ["rev-parse", "--show-object-format"])
+        fmt = result.stdout.strip() if result is not None and not result.returncode else ""
+        if fmt not in {"sha1", "sha256"}:
+            return None
+        blobs: dict[str, str] = {}
+        raw = _file_evidence(root, changed.union(named), object_format=fmt, blobs=blobs)
+        expected = {**index, **{name: (index[name][0], blobs[name]) for name in unstaged if name in blobs}}
+    else:
+        raw = _file_evidence(root, changed.union(named))
+        expected = index
+    if raw is None or _index_proof(root) != index:
+        return None
+    proof = json.dumps([anchor, sorted(expected.items()), raw], ensure_ascii=True, separators=(",", ":"))
+    return "sha256-v1:" + hashlib.sha256(proof.encode("ascii")).hexdigest()
+
+
+def staged_commit_seal(state: GitState, named: list[str]) -> str | None:
+    root = state.repo_root
+    if root is None or not state.head_sha or not state.branch or not state.dirty_known or state.identity_uncertain:
+        return None
+    observed = _tracked_changes(root)
+    if not observed or not observed[1]:
+        return None
+    # For pure unstaged tracked edits predict the Git blob from the exact observed bytes.
+    # No filters are invoked; if Git normalizes bytes, the committed tree will not match.
+    unstaged = set()
+    for entry in observed[0].split("\0")[:-1]:
+        fields = entry.split(" ", 8)
+        if entry.startswith("1 .M N... ") and fields[4] == fields[5] and fields[5] in {"100644", "100755"}:
+            unstaged.add(fields[8])
+        elif not entry.startswith(("1 M. N... ", "1 A. N... ")):
+            return None
+    seal = _commit_receipt(root, named, observed[1], state.head_sha, unstaged=unstaged)
+    return seal if _tracked_changes(root) == observed else None
+
+
+def verify_staged_commit(
+    state: GitState, named: list[str], anchor: str | None, expected: str,
+) -> bool:
+    root = state.repo_root
+    if root is None or not anchor or not state.head_sha or not state.dirty_known or state.identity_uncertain or state.dirty_count:
+        return False
+    parent = _run_git(root, ["rev-list", "--parents", "-n", "1", state.head_sha])
+    if parent is None or parent.returncode or parent.stdout.split() != [state.head_sha, anchor]:
+        return False
+    changed = _run_git(root, ["diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", anchor, state.head_sha])
+    if changed is None or changed.returncode or "\ufffd" in changed.stdout or not changed.stdout.endswith("\0"):
+        return False
+    # Compare both the actual committed tree and the observed index; hidden index flags
+    # are rejected before relying on a clean status.
+    tree = _run_git(root, ["ls-tree", "-r", "-z", state.head_sha])
+    index = _run_git(root, ["ls-files", "--stage", "-z"])
+    if tree is None or index is None or tree.returncode or index.returncode or "\ufffd" in tree.stdout + index.stdout:
+        return False
+    tree_entries = set()
+    for entry in tree.stdout.split("\0")[:-1]:
+        meta, tab, name = entry.partition("\t")
+        fields = meta.split()
+        if not tab or len(fields) != 3 or fields[1] != "blob":
+            return False
+        tree_entries.add(f"{fields[0]} {fields[2]} 0\t{name}")
+    if not tree.stdout.endswith("\0") or not index.stdout.endswith("\0") or tree_entries != set(index.stdout.split("\0")[:-1]):
+        return False
+    receipt = _commit_receipt(root, named, set(changed.stdout.split("\0")[:-1]), anchor)
+    return receipt == expected and _tracked_changes(root) == ("", set())

@@ -346,3 +346,44 @@ def test_unique_task_discovery_withholds_stale_without_leaking_other_branches(
     target.write_text("active edit\n", encoding="utf-8")
     git(workspace, "checkout", "-b", "isolated")
     assert invoke(workspace, capsys, "resume-context", "--only-open") == {}
+
+
+def test_exact_staged_commit_can_resume_without_repeating_handoff(workspace, capsys):
+    p = workspace / "artifact.txt"
+    p.write_text("staged change\n", encoding="utf-8")
+    git(workspace, "add", "artifact.txt")
+    handoff(workspace, capsys)
+    git(workspace, "commit", "-m", "Commit exactly the observed index")
+    assert invoke(workspace, capsys, "resume-context", "--only-open")["matched_handoff"]["task"] == "ship"
+    assert invoke(workspace, capsys, "resume-check", "--task", "ship")["status"] == "context_found"
+
+
+@pytest.mark.parametrize("kind", ["extra_file", "unstaged_at_save", "later_empty", "hidden_index_flag"])
+def test_postcommit_resumes_only_unchanged_supported_snapshot(workspace, capsys, kind):
+    p = workspace / "artifact.txt"
+    p.write_text("staged change\n", encoding="utf-8")
+    git(workspace, "add", "artifact.txt")
+    if kind == "unstaged_at_save":
+        p.write_text("an unstaged edit\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    if kind == "extra_file":
+        (workspace / "dependency.txt").write_text("new dependency\n", encoding="utf-8")
+        git(workspace, "add", ".")
+    if kind == "unstaged_at_save":
+        git(workspace, "add", "artifact.txt")
+    git(workspace, "commit", "-m", "First revision")
+    if kind == "later_empty":
+        git(workspace, "commit", "--allow-empty", "-m", "Another revision")
+    if kind == "hidden_index_flag":
+        git(workspace, "update-index", "--assume-unchanged", "artifact.txt")
+        p.write_text("hidden edit\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == {}
+
+
+def test_ordinary_unstaged_edit_then_add_and_commit_needs_no_new_handoff(workspace, capsys):
+    p = workspace / "artifact.txt"
+    p.write_text("ordinary edit\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    git(workspace, "add", "artifact.txt")
+    git(workspace, "commit", "-m", "Commit the observed edit")
+    assert invoke(workspace, capsys, "resume-context", "--only-open")["matched_handoff"]["task"] == "ship"

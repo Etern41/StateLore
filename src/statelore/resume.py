@@ -19,6 +19,7 @@ class ContinuationReceipt(TypedDict):
 
 def continuation_receipt(
     result: BriefResult, *, store_unavailable: bool = False, current_worktree_digest: str | None = None,
+    staged_commit_verified: bool = False,
 ) -> ContinuationReceipt:
     """Summarize only evidence checks; never emit historical instructions."""
     receipt: ContinuationReceipt = {
@@ -48,7 +49,7 @@ def continuation_receipt(
         receipt["handoff_id"] = handoff.id
         receipt["status"] = "review_required"
         ancestry = result.handoff_ancestry
-        if result.vcs == "git":
+        if result.vcs == "git" and not staged_commit_verified:
             if ancestry is None or ancestry.status != "exact":
                 reasons.append("revision_requires_review")
             if not result.dirty_known:
