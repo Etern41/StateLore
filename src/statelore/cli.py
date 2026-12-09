@@ -108,7 +108,9 @@ def _build_parser() -> argparse.ArgumentParser:
     resume_p.set_defaults(func=cmd_resume_check)
 
     context_p = sub.add_parser("resume-context", help="Return applicable historical context, or nothing.")
-    context_p.add_argument("--task", required=True, help="Task named by the current request.")
+    source = context_p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--task", help="Task named by the current request.")
+    source.add_argument("--only-open", action="store_true", help="Select context only if this checkout and branch have one open task.")
     context_p.add_argument("--explain", action="store_true", help="Report a safe reason when a known checkpoint no longer matches.")
     context_p.set_defaults(func=cmd_resume_context)
 
@@ -542,7 +544,7 @@ def cmd_resume_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _quiet_packet(ctx: AppContext, *, task: str) -> tuple[str, str | None]:
+def _quiet_packet(ctx: AppContext, *, task: str | None) -> tuple[str, str | None]:
     from statelore.resume import continuation_receipt
     from statelore.worktree import worktree_digest
 
@@ -599,10 +601,11 @@ def _quiet_packet(ctx: AppContext, *, task: str) -> tuple[str, str | None]:
 
 def cmd_resume_context(args: argparse.Namespace) -> int:
     try:
-        content, reason = _quiet_packet(_context(args), task=validate_safe_slug(args.task, field_name="task"))
+        task = None if args.only_open else validate_safe_slug(args.task, field_name="task")
+        content, reason = _quiet_packet(_context(args), task=task)
     except (OSError, StateLoreError):
         content, reason = "", None
-    if args.explain and reason is not None:
+    if args.explain and not args.only_open and reason is not None:
         _emit(args, f"Checkpoint not used ({reason}). It does not grant authorization.", {
             "status": "review_required", "reason": reason, "grants_authorization": False,
         })

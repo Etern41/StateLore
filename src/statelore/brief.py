@@ -220,7 +220,7 @@ def _select_handoff(
 
 
 def probe_quiet_handoff(
-    store: MemoryStore, git_state: GitState, *, checkout: str, task: str,
+    store: MemoryStore, git_state: GitState, *, checkout: str, task: str | None,
 ) -> tuple[Handoff | None, str | None]:
     """Cheap negative filter; context still requires the complete canonical snapshot."""
     snap = store.probe_handoffs()

@@ -318,3 +318,31 @@ def test_explained_resume_reports_changed_bytes_without_becoming_a_second_lookup
         "reason": "worktree_changed_or_dirty",
         "grants_authorization": False,
     }
+
+
+def test_unique_task_discovery_never_guesses_between_open_tasks(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == {}
+    handoff(workspace, capsys)
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == invoke(
+        workspace, capsys, "resume-context", "--task", "ship",
+    )
+    invoke(workspace, capsys, "handoff", "--task", "other", "--summary", "Prepared", "--next-step", "OTHER_MARKER")
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == {}
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship")["matched_handoff"]["task"] == "ship"
+
+
+def test_unique_task_discovery_withholds_stale_without_leaking_other_branches(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = workspace / "artifact.txt"
+    target.write_text("active edit\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    assert invoke(workspace, capsys, "resume-context", "--only-open")["matched_handoff"]["task"] == "ship"
+    target.write_text("stale edit\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == {}
+    assert invoke(workspace, capsys, "resume-context", "--only-open", "--explain") == {}
+    target.write_text("active edit\n", encoding="utf-8")
+    git(workspace, "checkout", "-b", "isolated")
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == {}
