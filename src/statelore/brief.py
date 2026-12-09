@@ -219,15 +219,19 @@ def _select_handoff(
     return "other_scope_only", None, None, considered if task is not None else considered[:6]
 
 
-def probe_quiet_handoff(store: MemoryStore, git_state: GitState, *, checkout: str, task: str) -> Handoff | None:
+def probe_quiet_handoff(
+    store: MemoryStore, git_state: GitState, *, checkout: str, task: str,
+) -> tuple[Handoff | None, str | None]:
     """Cheap negative filter; context still requires the complete canonical snapshot."""
     snap = store.probe_handoffs()
     if snap.errors:
-        return None
+        return None, None
     status, item, ancestry, _ = _select_handoff(snap.handoffs, checkout_id=checkout, git_state=git_state, task=task)
-    if status != "matched" or item is None or item.status != HandoffStatus.OPEN or ancestry is None or ancestry.status != "exact":
-        return None
-    return item
+    if status != "matched" or item is None or item.status != HandoffStatus.OPEN:
+        return None, None
+    if ancestry is None or ancestry.status != "exact":
+        return None, "revision_requires_review"
+    return item, None
 
 
 def _record_scan_text(record: KnowledgeRecord) -> str:

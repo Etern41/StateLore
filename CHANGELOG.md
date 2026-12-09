@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Explain a changed checkout for an explicitly resumed task without disclosing stale content; preserve the quiet CLI default.
+- Handle closed output pipes without a traceback.
+- Lead with a public PyPI demo and document Claude Code scope separately.
+
 ## 0.3.0
 
 - Use one structured recovery request in the portable skill. An explicit empty result is a stop signal, not a reason to run more StateLore commands.

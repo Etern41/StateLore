@@ -14,22 +14,21 @@
   <a href="docs/start-ru.md">По-русски</a>
 </p>
 
-You stop mid-change with two unfinished tasks on the same branch. Tomorrow a new agent sees your files, but not which task you meant, what you ruled out, or what should happen next. StateLore saves a named checkpoint in Markdown and checks it against the current checkout before returning it.
+You left an unfinished change. A fresh agent sees your files, but not the next step you agreed on. **StateLore saves a named handoff and checks that it still matches your checkout.** It withholds the handoff if the files or Git revision no longer match the checkpoint. If your agent's built-in resume already works for you, use that instead.
 
-| Save | Check | Resume |
-| :--- | :--- | :--- |
-| Record a task, evidence and next step. | Match the task, branch, revision and relevant local file state. | Return one historical handoff, or stay silent if it no longer fits. |
+**What it touches:** The CLI reads Git state and bounded local evidence, and saves Markdown under your local StateLore store. It makes no network or model calls. The demo needs no agent or API key. The optional portable install adds one project skill, not hooks, editor settings, or `AGENTS.md`.
 
 **Version 0.3.0.** Planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. See [Native qualification on Click and Task](docs/release-validation-0.3.0.md) and the [support matrix](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified.
 
 ## Try it in two minutes
 
-Download the wheel from the [GitHub release](https://github.com/Etern41/StateLore/releases/tag/v0.3.0) and install it. You'll need Python 3.11+ and Git. The CLI has no third-party runtime dependencies. No agent setup is needed for this example.
+Try the published CLI without a persistent install. You need Python 3.11+ and Git.
 
 ```console
-pipx install ./statelore-0.3.0-py3-none-any.whl
-statelore --version
+uvx --from statelore==0.3.0 statelore --version
 ```
+
+For the commands below, install with `pipx install statelore` or prefix them with `uvx --from statelore==0.3.0`. Verify where the package came from using [PyPI distribution provenance](https://pypi.org/project/statelore/0.3.0/#files) or the [GitHub assets and SHA256SUMS](https://github.com/Etern41/StateLore/releases/tag/v0.3.0). Provenance identifies the build; it does not prove that the package is safe.
 
 In a disposable Git repository with an initial commit:
 
@@ -39,7 +38,7 @@ statelore resume-context --task invoice-import
 statelore resume-context --task another-task
 ```
 
-The second command prints the saved handoff as **historical data**. The last prints nothing. Change a Git-visible file after saving and the original task also falls silent. To include a specific local artifact, save the handoff with `--path relative/file.txt`. For an explanation, ask for `statelore resume-check --task invoice-import`; for manual review use `statelore brief --task invoice-import`. [Full demo, including setup and cleanup](docs/quickstart.md).
+The second command prints the saved handoff as **historical data**. The last prints nothing. Change a Git-visible file after saving and the original task also falls silent. To include a specific local artifact, save the handoff with `--path relative/file.txt`. For an explanation, ask for `statelore resume-check --task invoice-import`; for manual review use `statelore brief --task invoice-import`. In this development checkout, append `--explain` to `resume-context` to distinguish a changed revision or file from a silent miss without showing the saved content. The published 0.3.0 still needs the separate `resume-check` command. [Full demo, including setup and cleanup](docs/quickstart.md).
 
 ## Using it with an IDE or agent
 
@@ -54,7 +53,7 @@ statelore install --scope project --yes PLAN_ID
 
 This writes only `.agents/skills/statelore/` in the project; preview and apply are separate. No IDE settings, `AGENTS.md`, or hooks are changed. This is the preferred starting point for a new project; for an existing StateLore project install, [review uninstall before switching layouts](docs/update-uninstall.md). [What each editor supports and what we tested](docs/ide-compatibility.md).
 
-**Existing user-wide setup:**
+**Existing user-wide setup (optional):**
 
 Preview `statelore setup --quiet`, then review and apply the exact plan with `statelore setup --yes PLAN_ID`. A project-only install is also available. The quiet plan adds no lifecycle hooks, daemon or scheduled jobs. It may remove StateLore's own legacy hooks; it does not remove other tools' hooks. Existing notes stay put.
 

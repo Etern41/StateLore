@@ -20,6 +20,7 @@
 | Zed Agent | `.agents/skills/` in a trusted worktree | [Documented](https://zed.dev/docs/ai/skills); user trust and host permissions still apply. No live StateLore claim. |
 | Codex CLI | `.agents/skills/` | RC7: Windows app-server catalog listed exactly one enabled project skill after install. A separate RC5 live run could not read the skill under its tested policy. Neither establishes Windows automatic recovery. RC8 did pass [a controlled WSL Codex CLI journey](install-and-forget.md#observed-result); this does not qualify desktop agents. |
 | OpenCode CLI | `.agents/skills/` | 2.4.6 in WSL, with the qualified model and tool permissions; see [native test](release-validation-0.3.0.md). |
+| Claude Code | [`.claude/skills/` documented by Anthropic](https://code.claude.com/docs/en/skills#where-skills-live) | Portable `.agents/skills/` discovery and live StateLore recovery are not qualified. The existing project target `--targets claude` previews a Claude-specific layout; review every planned file before applying it, or use the standalone CLI. |
 | Antigravity | `.agents/skills/` | [Documented](https://antigravity.google/docs/skills/), automatic recovery not verified. |
 | Any editor without a matching agent | Integrated or system terminal | Same CLI workflow. No automatic pickup claim. |
 

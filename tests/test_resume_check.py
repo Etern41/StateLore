@@ -284,3 +284,37 @@ def test_quiet_resume_handles_unicode_untracked_path_without_copying_file_data(
     assert "FILE_BYTES_NOT_PART_OF_PACKET" not in json.dumps(packet)
     f.rename(workspace / "переименован.txt")
     assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+
+
+def test_explained_resume_after_commit_keeps_context_private(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    handoff(workspace, capsys)
+    git(workspace, "commit", "--allow-empty", "-m", "New revision")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship") == {}
+    result = invoke(workspace, capsys, "resume-context", "--task", "ship", "--explain")
+    assert result == {
+        "status": "review_required",
+        "reason": "revision_requires_review",
+        "grants_authorization": False,
+    }
+    assert invoke(workspace, capsys, "resume-context", "--task", "other", "--explain") == {}
+    git(workspace, "checkout", "-b", "other")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship", "--explain") == {}
+
+
+def test_explained_resume_reports_changed_bytes_without_becoming_a_second_lookup(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = workspace / "artifact.txt"
+    target.write_text("first modified version\n", encoding="utf-8")
+    handoff(workspace, capsys)
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship", "--explain") == invoke(
+        workspace, capsys, "resume-context", "--task", "ship",
+    )
+    target.write_text("second modified version\n", encoding="utf-8")
+    assert invoke(workspace, capsys, "resume-context", "--task", "ship", "--explain") == {
+        "status": "review_required",
+        "reason": "worktree_changed_or_dirty",
+        "grants_authorization": False,
+    }

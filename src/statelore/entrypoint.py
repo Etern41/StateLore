@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -29,7 +30,7 @@ def run_hook(args: argparse.Namespace) -> int:
     return 0
 
 
-def main() -> int:
+def _dispatch() -> int:
     args = sys.argv[1:]
     if args == ["--version"]:
         print(f"statelore {__version__}")
@@ -44,3 +45,16 @@ def main() -> int:
     from statelore.cli import main as cli_main
 
     return cli_main(args)
+
+
+def main() -> int:
+    try:
+        try:
+            return _dispatch()
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        # Prevent a second flush failure during Python shutdown.
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1

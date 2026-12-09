@@ -78,7 +78,8 @@ class AppContext:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="statelore",
-        description="Local memory and work continuity for AI agents.",
+        description="Save a task handoff and check that it still matches your checkout.",
+        epilog="Start with handoff, resume-context, and resume-check. Other commands are optional.",
     )
     parser.add_argument("--version", action="version", version=f"statelore {__version__}")
     parser.add_argument("--workspace", default=".", help="Project directory. Defaults to the current directory.")
@@ -108,6 +109,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     context_p = sub.add_parser("resume-context", help="Return applicable historical context, or nothing.")
     context_p.add_argument("--task", required=True, help="Task named by the current request.")
+    context_p.add_argument("--explain", action="store_true", help="Report a safe reason when a known checkpoint no longer matches.")
     context_p.set_defaults(func=cmd_resume_context)
 
     note_p = sub.add_parser("note", help="Save a durable knowledge record.")
@@ -540,7 +542,7 @@ def cmd_resume_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _quiet_packet(ctx: AppContext, *, task: str) -> str:
+def _quiet_packet(ctx: AppContext, *, task: str) -> tuple[str, str | None]:
     from statelore.resume import continuation_receipt
     from statelore.worktree import worktree_digest
 
@@ -549,29 +551,36 @@ def _quiet_packet(ctx: AppContext, *, task: str) -> str:
         ctx.approval_unavailable or ctx.awaiting_initialization or ctx.store_notice
         or not gs.is_repo or not gs.head_sha or not gs.dirty_known
     ):
-        return ""
+        return "", None
     checkout = compute_checkout_id(ctx.project_root)
     # Reject known operational gaps before touching the Markdown snapshot.
     if workspace_recovery_status(ctx.project_root, checkout=checkout, branch=gs.branch) is not None:
-        return ""
+        return "", None
     if gs.dirty_count:
-        probe = probe_quiet_handoff(ctx.store, gs, checkout=checkout, task=task)
-        if probe is None or not probe.worktree_digest or worktree_digest(gs, probe.paths) != probe.worktree_digest:
-            return ""
+        probe, reason = probe_quiet_handoff(ctx.store, gs, checkout=checkout, task=task)
+        if probe is None:
+            return "", reason
+        if not probe.worktree_digest or worktree_digest(gs, probe.paths) != probe.worktree_digest:
+            return "", "worktree_changed_or_dirty"
     result = _compile_brief(ctx, task=task, include_operational=False)
-    if continuation_receipt(result, current_worktree_digest=_current_worktree_digest(ctx, result))["status"] != "context_found":
-        return ""
+    receipt = continuation_receipt(result, current_worktree_digest=_current_worktree_digest(ctx, result))
+    if receipt["status"] != "context_found":
+        if receipt["handoff_id"] is not None:
+            for reason in ("revision_requires_review", "worktree_changed_or_dirty"):
+                if reason in receipt["reasons"]:
+                    return "", reason
+        return "", None
     if inspect_git(ctx.project_root) != gs:
-        return ""
+        return "", None
     if workspace_recovery_status(ctx.project_root, checkout=checkout, branch=gs.branch) is not None:
-        return ""
+        return "", None
     handoff = result.matched_handoff
     if handoff is None:
-        return ""
+        return "", None
     dependencies = [r for r in result.active_records if r.id in result.related_ids]
     named = set(handoff.paths)
     if any(not named.issuperset(record.paths) for record in dependencies):
-        return ""
+        return "", None
     fields = ("id", "task", "summary", "next_step", "achieved", "open_work", "risks", "evidence", "paths")
     handoff_data = handoff.to_dict()
     compact = {key: handoff_data[key] for key in fields if handoff_data[key]}
@@ -585,14 +594,19 @@ def _quiet_packet(ctx: AppContext, *, task: str) -> str:
     }
     encoded = json.dumps(neutralize_rendered(packet), ensure_ascii=True, separators=(",", ":"))
     # Never hand the model a partial checkpoint or a packet without its linked evidence.
-    return encoded if len(wrap_untrusted_memory(encoded)) + 1 <= result.budget_chars else ""
+    return (encoded, None) if len(wrap_untrusted_memory(encoded)) + 1 <= result.budget_chars else ("", None)
 
 
 def cmd_resume_context(args: argparse.Namespace) -> int:
     try:
-        content = _quiet_packet(_context(args), task=validate_safe_slug(args.task, field_name="task"))
+        content, reason = _quiet_packet(_context(args), task=validate_safe_slug(args.task, field_name="task"))
     except (OSError, StateLoreError):
-        content = ""
+        content, reason = "", None
+    if args.explain and reason is not None:
+        _emit(args, f"Checkpoint not used ({reason}). It does not grant authorization.", {
+            "status": "review_required", "reason": reason, "grants_authorization": False,
+        })
+        return 0
     if args.format == "json":
         print(content or "{}")
     elif content:

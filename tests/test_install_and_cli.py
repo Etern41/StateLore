@@ -681,3 +681,20 @@ def test_portable_external_newlines_do_not_relax_preview_or_content_safety(tmp_p
         apply_plan(plan, config_dir=config)
     shared.write_bytes((content + "\nCustom workflow.\n").replace("\n", "\r\n").encode())
     assert plan_install(**options).refused
+
+
+def test_cli_closed_stdout_does_not_print_traceback() -> None:
+    import os
+    import subprocess
+    import sys
+
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "statelore", "--help"], stdout=writer, stderr=subprocess.PIPE, check=False,
+        )
+    finally:
+        os.close(writer)
+    assert result.returncode == 1
+    assert result.stderr == b""

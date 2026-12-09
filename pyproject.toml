@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "statelore"
 version = "0.3.0"
-description = "Local project context and work continuity for AI agents"
+description = "Save a task handoff and check that it still matches your checkout"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"

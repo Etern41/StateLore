@@ -10,10 +10,10 @@
 
 ## Попробовать
 
-Установи wheel со [страницы релиза](https://github.com/Etern41/StateLore/releases/tag/v0.3.0); нужны Python 3.11+ и Git.
+Попробовать без постоянной установки: `uvx --from statelore==0.3.0 statelore --version`. Для примера ниже установи пакет из [PyPI](https://pypi.org/project/statelore/0.3.0/#files); нужны Python 3.11+ и Git. У файлов релиза можно проверить происхождение.
 
 ```console
-pipx install ./statelore-0.3.0-py3-none-any.whl
+pipx install statelore==0.3.0
 ```
 
 В тестовом Git-репозитории с первым коммитом:
