@@ -15,12 +15,13 @@ The published 0.3.1 support claims are unchanged. This branch is an experiment, 
 | Native host | Previously verified | Full autonomous criterion |
 | --- | --- | --- |
 | Codex CLI / WSL | Named planned-pause flow (0.3.0), stale reason (review branch) | Trial: fresh save and unnamed resume passed on Click; stale refusal passed. Not an always-on integration. |
-| OpenCode CLI / WSL | Named planned-pause flow (0.3.0), stale reason (0.3.1) | Trial: fresh save and stale refusal passed on Click; first valid resume retrieved the correct checkpoint but abstained and called twice. |
+| OpenCode CLI / WSL | Named planned-pause flow (0.3.0), stale reason (0.3.1) | Trial: fresh save and stale refusal passed on Click; first valid resume retrieved the correct checkpoint but abstained and called twice. A clarified rerun timed out; no added pass. |
 | Codex Desktop / Windows | Skill catalog only; separate earlier read denied | Unverified |
 | VS Code / GitHub Copilot | Integrated terminal only; no native agent check | Unverified |
 | Cursor editor | Integrated terminal only; no native agent check | Unverified |
 | Claude Code | Skill path documented; test CLI 2.1.339 reported signed-out | Unverified |
-| Antigravity IDE | Terminal attempt timed out; no native check | Unverified |
+| Antigravity IDE / App (Windows) | Installed IDE 2.10.0 and App 2.38.0; GUI flow not verified | Unverified |
+| Antigravity CLI 1.5.27 / Windows | Existing session authenticated; real agent replied to canary and loaded project skill. Two separate headless edits stopped on command permission. SessionStart/Stop hook canary did not fire in the checked run. | Not qualified |
 | JetBrains Junie | Skill path documented; no native check | Unverified |
 | Zed Agent | Skill path documented; no native check | Unverified |
 
@@ -36,6 +37,6 @@ A separate disposable Git experiment accepted one exact single-parent commit of 
 
 ### Observed commit experiment
 
-The candidate records bounded evidence when it saves an unfinished task with ordinary tracked text edits. It can recover after one non-merge child commit only when the committed Git tree matches the observed deduction from the index and edited bytes, the checkout and branch are unchanged, the worktree is clean, and changed/named file bytes still match. No hooks, index writes, Git filters, or extra model turns are needed for this proof. Where Git normalizes unstaged bytes, state cannot be proved, so recovery still abstains. Unknown paths, mixed staged/unstaged changes in the same file, special file modes, hidden index flags, extra changes and more than one commit are not qualified.
+The candidate records bounded evidence when it saves an unfinished task with ordinary tracked text edits. It can recover after one non-merge child commit only when the committed Git tree matches the observed deduction from the index and edited bytes, the checkout and branch are unchanged, the worktree is clean, and changed/named file bytes still match. No hooks, index writes, Git filters, or extra model turns are needed for this proof. The only alternate Git blob representation permitted is LF normalization of unchanged, observed CRLF text; other transformations still abstain. A line ending change in the working file itself remains a mismatch. Unknown paths, mixed staged/unstaged changes in the same file, special file modes, hidden index flags, extra changes and more than one commit are not qualified.
 
 On Windows WSL, a real Codex CLI 0.169.0 session on Click saved without a pause request. A subsequent ordinary `git add` and commit recorded exactly the observed edit. A fresh Codex session with no task name recovered and applied the exact deferred note after that commit, using a single recovery call. This is a scoped experiment, not a guarantee of hook delivery or of recovery after abrupt termination.

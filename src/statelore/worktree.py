@@ -67,7 +67,7 @@ def worktree_digest(state: GitState, paths: list[str]) -> str | None:
 
 
 def _file_evidence(
-    root: Path, names: set[str], *, object_format: str = "", blobs: dict[str, str] | None = None,
+    root: Path, names: set[str], *, object_format: str = "", blobs: dict[str, tuple[str, str]] | None = None,
 ) -> list[tuple[str, int, str]] | None:
     if len(names) > _MAX_FILES:
         return None
@@ -96,14 +96,24 @@ def _file_evidence(
                 return None
             remaining -= len(data)
             if blobs is not None:
-                obj = hashlib.new(object_format)
-                obj.update(f"blob {len(data)}\0".encode("ascii"))
-                obj.update(data)
-                blobs[name] = obj.hexdigest()
+                # Git can normalize CRLF on add. Keep the raw worktree hash
+                # regardless; allow only this alternative representation of the
+                # same observed UTF-8 bytes, not arbitrary clean filters.
+                normalized = data.replace(b"\r\n", b"\n")
+                if b"\x00" in data or b"\r" in normalized:
+                    normalized = data
+                blobs[name] = (_git_blob(object_format, data), _git_blob(object_format, normalized))
             items.append((name, stat.S_IMODE(after.st_mode), hashlib.sha256(data).hexdigest()))
     except (OSError, StateLoreError, ValueError):
         return None
     return items
+
+
+def _git_blob(object_format: str, data: bytes) -> str:
+    obj = hashlib.new(object_format)
+    obj.update(f"blob {len(data)}\0".encode("ascii"))
+    obj.update(data)
+    return obj.hexdigest()
 
 
 def _index_proof(root: Path) -> dict[str, tuple[str, str]] | None:
@@ -139,16 +149,24 @@ def _commit_receipt(
         fmt = result.stdout.strip() if result is not None and not result.returncode else ""
         if fmt not in {"sha1", "sha256"}:
             return None
-        blobs: dict[str, str] = {}
+        blobs: dict[str, tuple[str, str]] = {}
         raw = _file_evidence(root, changed.union(named), object_format=fmt, blobs=blobs)
-        expected = {**index, **{name: (index[name][0], blobs[name]) for name in unstaged if name in blobs}}
+        if raw is None:
+            return None
+        candidates = [
+            {**index, **{name: (index[name][0], blobs[name][representation]) for name in unstaged}}
+            for representation in (0, 1)
+        ]
     else:
         raw = _file_evidence(root, changed.union(named))
-        expected = index
+        candidates = [index]
     if raw is None or _index_proof(root) != index:
         return None
-    proof = json.dumps([anchor, sorted(expected.items()), raw], ensure_ascii=True, separators=(",", ":"))
-    return "sha256-v1:" + hashlib.sha256(proof.encode("ascii")).hexdigest()
+    proofs = []
+    for candidate in candidates:
+        proof = json.dumps([anchor, sorted(candidate.items()), raw], ensure_ascii=True, separators=(",", ":"))
+        proofs.append(hashlib.sha256(proof.encode("ascii")).hexdigest())
+    return "sha256-v1:" + ":".join(dict.fromkeys(proofs))
 
 
 def staged_commit_seal(state: GitState, named: list[str]) -> str | None:
@@ -159,7 +177,7 @@ def staged_commit_seal(state: GitState, named: list[str]) -> str | None:
     if not observed or not observed[1]:
         return None
     # For pure unstaged tracked edits predict the Git blob from the exact observed bytes.
-    # No filters are invoked; if Git normalizes bytes, the committed tree will not match.
+    # No filters are invoked; retain at most the raw and LF-normalized blob candidates.
     unstaged = set()
     for entry in observed[0].split("\0")[:-1]:
         fields = entry.split(" ", 8)
@@ -199,4 +217,4 @@ def verify_staged_commit(
     if not tree.stdout.endswith("\0") or not index.stdout.endswith("\0") or tree_entries != set(index.stdout.split("\0")[:-1]):
         return False
     receipt = _commit_receipt(root, named, set(changed.stdout.split("\0")[:-1]), anchor)
-    return receipt == expected and _tracked_changes(root) == ("", set())
+    return receipt is not None and receipt[10:] in expected[10:].split(":") and _tracked_changes(root) == ("", set())

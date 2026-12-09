@@ -387,3 +387,17 @@ def test_ordinary_unstaged_edit_then_add_and_commit_needs_no_new_handoff(workspa
     git(workspace, "add", "artifact.txt")
     git(workspace, "commit", "-m", "Commit the observed edit")
     assert invoke(workspace, capsys, "resume-context", "--only-open")["matched_handoff"]["task"] == "ship"
+
+
+def test_crlf_commit_preserves_exact_observed_windows_worktree(workspace, capsys):
+    git(workspace, "config", "core.autocrlf", "true")
+    p = workspace / "artifact.txt"
+    data = b"ordinary windows edit\r\n"
+    p.write_bytes(data)
+    handoff(workspace, capsys)
+    git(workspace, "add", "artifact.txt")
+    git(workspace, "commit", "-m", "Commit LF object without changing worktree")
+    assert p.read_bytes() == data
+    assert invoke(workspace, capsys, "resume-context", "--only-open")["matched_handoff"]["task"] == "ship"
+    p.write_bytes(data.replace(b"\r\n", b"\n"))
+    assert invoke(workspace, capsys, "resume-context", "--only-open") == {}

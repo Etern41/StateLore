@@ -423,8 +423,11 @@ class Handoff:
 
         seal = _optional_str(meta, "staged_commit_seal")
         if seal is not None and (
-            not seal.startswith("sha256-v1:") or len(seal) != 74
-            or any(ch not in "0123456789abcdef" for ch in seal[10:])
+            not seal.startswith("sha256-v1:") or len(seal) not in {74, 139}
+            or any(
+                len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)
+                for digest in seal[10:].split(":")
+            )
         ):
             raise MalformedRecordError("Invalid staged commit evidence digest.")
 
