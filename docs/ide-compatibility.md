@@ -1,8 +1,8 @@
 # StateLore across IDEs
 
-## Preview support
+## Release 0.3.0 support
 
-- Native automatic recovery is verified only for WSL with Codex CLI 0.169.0. [Controlled WSL test](install-and-forget.md#observed-result)
+- Planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. [Controlled qualification](release-validation-0.3.0.md)
 - On Windows, verified support for VS Code and Cursor covers their integrated PowerShell terminals only.
 - The Antigravity terminal test timed out, so compatibility remains undetermined.
 
@@ -19,6 +19,7 @@
 | JetBrains Junie | `.agents/skills/` in a trusted project | [Documented](https://junie.jetbrains.com/docs/agent-skills.html). No live StateLore claim. |
 | Zed Agent | `.agents/skills/` in a trusted worktree | [Documented](https://zed.dev/docs/ai/skills); user trust and host permissions still apply. No live StateLore claim. |
 | Codex CLI | `.agents/skills/` | RC7: Windows app-server catalog listed exactly one enabled project skill after install. A separate RC5 live run could not read the skill under its tested policy. Neither establishes Windows automatic recovery. RC8 did pass [a controlled WSL Codex CLI journey](install-and-forget.md#observed-result); this does not qualify desktop agents. |
+| OpenCode CLI | `.agents/skills/` | 2.4.6 in WSL, with the qualified model and tool permissions; see [native test](release-validation-0.3.0.md). |
 | Antigravity | `.agents/skills/` | [Documented](https://antigravity.google/docs/skills/), automatic recovery not verified. |
 | Any editor without a matching agent | Integrated or system terminal | Same CLI workflow. No automatic pickup claim. |
 

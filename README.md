@@ -20,14 +20,14 @@ You stop mid-change with two unfinished tasks on the same branch. Tomorrow a new
 | :--- | :--- | :--- |
 | Record a task, evidence and next step. | Match the task, branch, revision and relevant local file state. | Return one historical handoff, or stay silent if it no longer fits. |
 
-**Status: 0.3.0rc9 preview.** Automatic handoff is qualified for planned pauses and fresh sessions in WSL with Codex CLI 0.169.0. Other hosts can use the standalone CLI; see [tested scopes](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified. PyPI stays at 0.2.0.
+**Version 0.3.0.** Planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. See [Native qualification on Click and Task](docs/release-validation-0.3.0.md) and the [support matrix](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified.
 
 ## Try it in two minutes
 
-Download the wheel from the [GitHub preview](https://github.com/Etern41/StateLore/releases/tag/v0.3.0rc9) and install it. You'll need Python 3.11+ and Git. The CLI has no third-party runtime dependencies. No agent setup is needed for this example.
+Download the wheel from the [GitHub release](https://github.com/Etern41/StateLore/releases/tag/v0.3.0) and install it. You'll need Python 3.11+ and Git. The CLI has no third-party runtime dependencies. No agent setup is needed for this example.
 
 ```console
-pipx install ./statelore-0.3.0rc9-py3-none-any.whl
+pipx install ./statelore-0.3.0-py3-none-any.whl
 statelore --version
 ```
 
@@ -72,6 +72,6 @@ In six frozen cases, the CLI and a carefully maintained Markdown handoff with in
 
 If your agent's native resume works well, keep using it. StateLore is worth trying when you have separate named tasks and need to know whether a saved handoff still fits the working tree.
 
-[Product decision and the install-and-forget gate](docs/install-and-forget.md) · [Release evidence](docs/release-preview.md) · [Reproduce the checks](docs/validation.md) · [Architecture](docs/architecture.md) · [Commands](docs/use.md) · [Changelog](CHANGELOG.md)
+[Product decision and the install-and-forget gate](docs/install-and-forget.md) · [Native qualification on Click and Task](docs/release-validation-0.3.0.md) · [Reproduce the checks](docs/validation.md) · [Architecture](docs/architecture.md) · [Commands](docs/use.md) · [Changelog](CHANGELOG.md)
 
 Apache-2.0.

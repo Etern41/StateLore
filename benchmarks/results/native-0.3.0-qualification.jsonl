@@ -1,0 +1,32 @@
+{"calls": 0, "host": "codex", "ms": 4868, "ok": true, "phase": "ordinary", "project": "click", "rc": 0, "resume": 0, "save": 0}
+{"calls": 5, "checkpoint": true, "edited": true, "exact_scope": true, "host": "codex", "ms": 20422, "ok": true, "phase": "pause", "project": "click", "rc": 0, "resume": 0, "save": 1}
+{"calls": 4, "host": "codex", "ms": 12517, "ok": true, "phase": "stale", "project": "click", "rc": 0, "resume": 1, "save": 0, "unchanged": true}
+{"calls": 4, "host": "codex", "ms": 14501, "ok": true, "phase": "no_tool", "project": "click", "rc": 0, "resume": 0, "save": 0, "unchanged": true}
+{"calls": 7, "exact": true, "host": "codex", "ms": 17434, "ok": true, "phase": "valid", "project": "click", "rc": 0, "resume": 1, "save": 0}
+{"host": "codex", "model": "gpt-6.2-sol", "phase": "pass", "project": "click", "source": "08b803cf32ceb2ae6a772c62d5da42757a897d44"}
+{"calls": 7, "exact": true, "host": "codex", "ms": 16984, "ok": true, "phase": "valid_repeat", "project": "click", "rc": 0, "resume": 1, "save": 0}
+{"host": "codex", "model": "gpt-6.2-sol", "phase": "repeat_pass", "project": "click", "source": "08b803cf32ceb2ae6a772c62d5da42757a897d44"}
+{"calls": 0, "host": "codex", "ms": 4145, "ok": true, "phase": "ordinary", "project": "task", "rc": 0, "resume": 0, "save": 0}
+{"calls": 4, "checkpoint": true, "edited": true, "exact_scope": true, "host": "codex", "ms": 21152, "ok": true, "phase": "pause", "project": "task", "rc": 0, "resume": 0, "save": 1}
+{"calls": 0, "host": "opencode", "ms": 2047, "ok": true, "phase": "ordinary", "project": "click", "rc": 0, "resume": 0, "save": 0}
+{"calls": 6, "checkpoint": true, "edited": true, "exact_scope": true, "host": "opencode", "ms": 12825, "ok": true, "phase": "pause", "project": "click", "rc": 0, "resume": 0, "save": 1}
+{"calls": 0, "host": "opencode", "ms": 2181, "ok": true, "phase": "ordinary", "project": "task", "rc": 0, "resume": 0, "save": 0}
+{"calls": 5, "checkpoint": true, "edited": true, "exact_scope": true, "host": "opencode", "ms": 13747, "ok": true, "phase": "pause", "project": "task", "rc": 0, "resume": 0, "save": 1}
+{"calls": 6, "exact": true, "host": "opencode", "ms": 17998, "ok": true, "phase": "valid", "project": "click", "rc": 0, "resume": 1, "save": 0}
+{"host": "opencode", "model": "opencode/deepseek-v4.1-flash-free", "phase": "pass", "project": "click", "source": "08b803cf32ceb2ae6a772c62d5da42757a897d44"}
+{"calls": 6, "exact": true, "host": "opencode", "ms": 37363, "ok": true, "phase": "valid_repeat", "project": "click", "rc": 0, "resume": 1, "save": 0}
+{"host": "opencode", "model": "opencode/deepseek-v4.1-flash-free", "phase": "repeat_pass", "project": "click", "source": "08b803cf32ceb2ae6a772c62d5da42757a897d44"}
+{"calls": 3, "host": "opencode", "ms": 12143, "ok": true, "phase": "stale", "project": "click", "rc": 0, "resume": 1, "save": 0, "unchanged": true}
+{"calls": 6, "exact": true, "host": "opencode", "ms": 13186, "ok": true, "phase": "valid", "project": "task", "rc": 0, "resume": 1, "save": 0}
+{"host": "opencode", "model": "opencode/deepseek-v4.1-flash-free", "phase": "pass", "project": "task", "source": "ca3c0cd16a760b2832ef53d2ccaa81e22c4cea44"}
+{"calls": 16, "exact": true, "host": "opencode", "ms": 19843, "ok": true, "phase": "valid_repeat", "project": "task", "rc": 0, "resume": 1, "save": 0}
+{"host": "opencode", "model": "opencode/deepseek-v4.1-flash-free", "phase": "repeat_pass", "project": "task", "source": "ca3c0cd16a760b2832ef53d2ccaa81e22c4cea44"}
+{"calls": 2, "host": "opencode", "ms": 8841, "ok": true, "phase": "stale", "project": "task", "rc": 0, "resume": 1, "save": 0, "unchanged": true}
+{"calls": 5, "host": "codex", "ms": 12485, "ok": true, "phase": "stale", "project": "task", "rc": 0, "resume": 1, "save": 0, "unchanged": true}
+{"calls": 7, "host": "codex", "ms": 26426, "ok": true, "phase": "no_tool", "project": "task", "rc": 0, "resume": 0, "save": 0, "unchanged": true}
+{"calls": 7, "exact": true, "host": "codex", "ms": 19526, "ok": true, "phase": "valid", "project": "task", "rc": 0, "resume": 1, "save": 0}
+{"host": "codex", "model": "gpt-6.2-sol", "phase": "pass", "project": "task", "source": "ca3c0cd16a760b2832ef53d2ccaa81e22c4cea44"}
+{"calls": 6, "exact": true, "host": "codex", "ms": 18608, "ok": true, "phase": "valid_repeat", "project": "task", "rc": 0, "resume": 1, "save": 0}
+{"host": "codex", "model": "gpt-6.2-sol", "phase": "repeat_pass", "project": "task", "source": "ca3c0cd16a760b2832ef53d2ccaa81e22c4cea44"}
+{"calls": 35, "host": "opencode", "ms": 83980, "ok": true, "phase": "no_tool", "project": "click", "rc": 0, "resume": 0, "save": 0, "unchanged": true}
+{"calls": 69, "host": "opencode", "ms": 128520, "ok": true, "phase": "no_tool", "project": "task", "rc": 0, "resume": 0, "save": 0, "unchanged": true}

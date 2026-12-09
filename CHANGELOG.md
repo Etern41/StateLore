@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Use one structured recovery request in the portable skill. An explicit empty result is a stop signal, not a reason to run more StateLore commands.
+- Qualify named planned pauses on Click and Task in Codex CLI and OpenCode, with matched no-skill and changed-worktree controls.
+
 ## 0.3.0rc9 (GitHub preview)
 
 - Preserve matching repository-owned portable skill files on CRLF checkouts without changing exact-byte preview and managed-file safeguards.
