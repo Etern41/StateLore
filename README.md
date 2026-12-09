@@ -18,17 +18,17 @@ You left an unfinished change. A fresh agent sees your files, but not the next s
 
 **What it touches:** The CLI reads Git state and bounded local evidence, and saves Markdown under your local StateLore store. It makes no network or model calls. The demo needs no agent or API key. The optional portable install adds one project skill, not hooks, editor settings, or `AGENTS.md`.
 
-**Version 0.3.0.** Planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. See [Native qualification on Click and Task](docs/release-validation-0.3.0.md) and the [support matrix](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified.
+**Version 0.3.1.** The portable skill explains a stale checkpoint on explicit resume, without returning its contents. In 0.3.0, planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. See [Native qualification on Click and Task](docs/release-validation-0.3.0.md) and the [support matrix](docs/ide-compatibility.md). Abrupt exits and other IDE agents are not qualified.
 
 ## Try it in two minutes
 
 Try the published CLI without a persistent install. You need Python 3.11+ and Git.
 
 ```console
-uvx --from statelore==0.3.0 statelore --version
+uvx --from statelore==0.3.1 statelore --version
 ```
 
-For the commands below, install with `pipx install statelore` or prefix them with `uvx --from statelore==0.3.0`. Verify where the package came from using [PyPI distribution provenance](https://pypi.org/project/statelore/0.3.0/#files) or the [GitHub assets and SHA256SUMS](https://github.com/Etern41/StateLore/releases/tag/v0.3.0). Provenance identifies the build; it does not prove that the package is safe.
+For the commands below, install with `pipx install statelore` or prefix them with `uvx --from statelore==0.3.1` (for example, `uvx --from statelore==0.3.1 statelore --help`). Verify where the package came from using [PyPI distribution provenance](https://pypi.org/project/statelore/0.3.1/#files) or the [GitHub assets and SHA256SUMS](https://github.com/Etern41/StateLore/releases/tag/v0.3.1). Provenance identifies the build; it does not prove that the package is safe.
 
 In a disposable Git repository with an initial commit:
 
@@ -38,7 +38,7 @@ statelore resume-context --task invoice-import
 statelore resume-context --task another-task
 ```
 
-The second command prints the saved handoff as **historical data**. The last prints nothing. Change a Git-visible file after saving and the original task also falls silent. To include a specific local artifact, save the handoff with `--path relative/file.txt`. For an explanation, ask for `statelore resume-check --task invoice-import`; for manual review use `statelore brief --task invoice-import`. In this development checkout, append `--explain` to `resume-context` to distinguish a changed revision or file from a silent miss without showing the saved content. The published 0.3.0 still needs the separate `resume-check` command. [Full demo, including setup and cleanup](docs/quickstart.md).
+The second command prints the saved handoff as **historical data**. The last prints nothing. Change a Git-visible file after saving and the original task also falls silent. To include a specific local artifact, save the handoff with `--path relative/file.txt`. For an explanation, ask for `statelore resume-check --task invoice-import`; for manual review use `statelore brief --task invoice-import`. Append `--explain` to `resume-context` to distinguish a changed revision or file from a silent miss without showing the saved content. If you already installed the project skill, [upgrade the CLI and reapply a fresh portable plan](docs/update-uninstall.md#upgrade-a-portable-project). [Full demo, including setup and cleanup](docs/quickstart.md).
 
 ## Using it with an IDE or agent
 

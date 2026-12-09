@@ -1,8 +1,8 @@
 # StateLore across IDEs
 
-## Release 0.3.0 support
+## Support and evidence
 
-- Planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. [Controlled qualification](release-validation-0.3.0.md)
+- In 0.3.0, planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. [Controlled qualification](release-validation-0.3.0.md)
 - On Windows, verified support for VS Code and Cursor covers their integrated PowerShell terminals only.
 - The Antigravity terminal test timed out, so compatibility remains undetermined.
 

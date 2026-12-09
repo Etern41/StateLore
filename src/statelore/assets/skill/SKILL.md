@@ -2,9 +2,9 @@
 name: statelore
 description: Save an unfinished named task before a planned stop or session change; recover it in a fresh session. Use on normal pause or continue requests, even if StateLore is not named. Skip ordinary turns.
 license: Apache-2.0
-compatibility: Requires the statelore CLI and Python 3.11+. Works offline. Git is optional.
+compatibility: Requires the statelore CLI 0.3.1 or later and Python 3.11+. Works offline. Git is optional.
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # StateLore

@@ -1,6 +1,10 @@
 # Project state
 
-## Release 0.3.0
+## Release 0.3.1
+
+The patch release adds explicit refusal reasons on named resume, cleaner onboarding, and a cross-platform closed-pipe fix. It preserves the exact-revision safety check and the original quiet CLI behavior. [Upgrade instructions](update-uninstall.md).
+
+## Release 0.3.0 qualification
 
 Planned-pause recovery in fresh sessions was verified on Click and Task in WSL with Codex CLI 0.169.0 and OpenCode 2.4.6. [Release validation](release-validation-0.3.0.md) · [IDE support](ide-compatibility.md). Recovery after an abrupt stop before a checkpoint is outside this scope. The previous stable release was [0.2.0](https://github.com/Etern41/StateLore/releases/tag/v0.2.0).
 

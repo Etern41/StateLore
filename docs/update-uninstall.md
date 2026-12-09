@@ -2,15 +2,11 @@
 
 ## Update
 
-StateLore does not update itself. There is no auto-update and no network check for a newer version. Install a newer checkout yourself, then run the installer again.
+StateLore does not update itself or check the network for releases. For a PyPI installation, run `pipx upgrade statelore` (or use the same package manager you originally used). An update of the CLI does not replace a previously installed project skill. Update the integration you already use; don't switch layouts just to upgrade.
 
-```bash
-pipx upgrade statelore
-statelore setup
-statelore setup --yes PLAN
-```
-
-Those commands update a PyPI installation with the legacy profile. To update a private quiet pilot, install the new wheel instead and preview with `statelore setup --quiet` before applying the new plan.
+- **Portable project:** follow the steps below.
+- **Quiet user profile:** run `statelore setup --quiet`, then `statelore setup --yes PLAN_ID` with that exact new plan.
+- **Legacy profile:** if you intentionally use the hook-enabled profile, preview it with `statelore setup` and apply its new plan only after reviewing it.
 
 If your notes are in the user store, they stay there. A store inside the project is not moved and is not read until you run `statelore store allow` in a terminal. A plan saved by an older version is not applied; preview again.
 
@@ -20,7 +16,7 @@ If a previous install was interrupted, the command stops and points you at rollb
 
 ### Upgrade a portable project
 
-Install the new candidate wheel in the environment you use for the project. From the project checkout, generate a fresh preview with that wheel. Review the plan and replace `PLAN_ID` with the ID printed by the new preview.
+Upgrade the CLI to 0.3.1 or later in the environment you use for the project. The 0.3.1 skill uses `--explain`, which older CLIs do not support. Generate a fresh preview in your checkout, review it and apply its exact ID. Open a new agent session so it loads the updated skill. The old skill still works with the updated CLI but does not explain refusals.
 
 ```bash
 statelore install --scope project --targets portable
@@ -29,7 +25,7 @@ statelore install --scope project --yes PLAN_ID
 
 When switching between the portable and legacy managed layouts, run `statelore uninstall --scope project` from the checkout to review the removal. Confirm it with `statelore uninstall --scope project --yes` before previewing the new layout.
 
-Skill files already provided by the repository that match the packaged bytes stay under the repository's ownership. Uninstall preserves those files and leaves both user and project memory in place.
+Skill files already provided by the repository that match the packaged bytes stay under the repository's ownership. Uninstall preserves those files and leaves both user and project memory in place. If a repository-owned copy is from an older release, the installer refuses to overwrite it. Review and update it in source control instead of using `--force`.
 
 ## Rollback
 

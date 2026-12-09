@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Explain a changed checkout for an explicitly resumed task without disclosing stale content; preserve the quiet CLI default.
 - Handle closed output pipes without a traceback.
